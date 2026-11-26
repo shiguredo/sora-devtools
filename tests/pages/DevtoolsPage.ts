@@ -19,6 +19,12 @@ export interface ConnectionParams {
   signalingUrlCandidates: string[];
   accessToken: string;
   videoCodecType?: VideoCodecType;
+  // `dataChannels` パラメータに渡す JSON 文字列。指定すると URL で DataChannel を設定する
+  dataChannels?: string;
+  // Debug パネルを開くかどうか
+  debug?: boolean;
+  // Debug パネルで開くタブ。`debug` が true のときだけ指定する
+  debugType?: string;
 }
 
 // Devtools ページの操作をカプセル化する Page Object
@@ -60,6 +66,18 @@ export class DevtoolsPage {
 
     if (params.videoCodecType !== undefined) {
       query.set("videoCodecType", params.videoCodecType);
+    }
+
+    if (params.dataChannels !== undefined) {
+      query.set("dataChannels", params.dataChannels);
+    }
+
+    if (params.debug === true) {
+      query.set("debug", "true");
+    }
+
+    if (params.debugType !== undefined) {
+      query.set("debugType", params.debugType);
     }
 
     await this.page.goto(`${DevtoolsPage.DEVTOOLS_URL}?${query.toString()}`);

@@ -3,7 +3,9 @@ import { VirtualBackgroundProcessor } from "@shiguredo/virtual-background";
 import type { ConnectionPublisher, ConnectionSubscriber, TransportType } from "sora-js-sdk";
 import Sora from "sora-js-sdk";
 
+import { SIGNALING_EVENT_TYPE_ONMESSAGE_OFFER } from "./../constants.ts";
 import type {
+  ChannelConnection,
   ConnectionOptionsState,
   Json,
   LogMessage,
@@ -27,6 +29,7 @@ import {
   createGetDisplayMediaVideoConstraints,
   createSignalingURL,
   createVideoConstraints,
+  extractDataChannelHeaderInfos,
   getBlurRadiusNumber,
   getDevices,
   getErrorMessage,
@@ -1179,6 +1182,53 @@ export const isConnectionDestroyedNotify = (
 ): message is SoraNotifyMessage & { connection_id: string } =>
   message.event_type === "connection.destroyed" && typeof message.connection_id === "string";
 
+// 通知の値から参加中接続の一覧の要素を組み立てる
+//
+// client_id / bundle_id は sora.conf の設定で通知に含まれないことがあるため、
+// 文字列のときだけ値を入れ、それ以外は null とする
+export function createChannelConnection(source: {
+  connection_id?: string;
+  client_id?: string;
+  bundle_id?: string;
+}): ChannelConnection | null {
+  if (typeof source.connection_id !== "string") {
+    return null;
+  }
+  return {
+    connectionId: source.connection_id,
+    clientId: typeof source.client_id === "string" ? source.client_id : null,
+    bundleId: typeof source.bundle_id === "string" ? source.bundle_id : null,
+  };
+}
+
+// connection.created / connection.destroyed の notify から参加中接続の一覧を更新する
+//
+// connection.created は自身の接続時にも届き、その data にチャネルへすでに参加している接続の一覧が入る。
+// 自身以外の接続が参加したときの connection.created と、 connection.destroyed も同じ一覧に反映する。
+// connection_id が通知されない設定では宛先を特定できないため、一覧には積まない
+export function updateChannelConnections(message: SoraNotifyMessage): void {
+  if (message.event_type === "connection.created") {
+    for (const connection of message.data ?? []) {
+      const channelConnection = createChannelConnection(connection);
+      if (channelConnection === null) {
+        continue;
+      }
+      signals.setChannelConnection(channelConnection);
+    }
+    const selfConnectionId = signals.sora.value?.connectionId;
+    const channelConnection = createChannelConnection(message);
+    // 自身は宛先にできないため一覧には積まない
+    if (channelConnection === null || channelConnection.connectionId === selfConnectionId) {
+      return;
+    }
+    signals.setChannelConnection(channelConnection);
+    return;
+  }
+  if (isConnectionDestroyedNotify(message)) {
+    signals.removeChannelConnection(message.connection_id);
+  }
+}
+
 // スポットライトイベントを処理する
 function handleSpotlightEvent(message: SoraNotifyMessage): void {
   if (message.event_type === "spotlight.focused" && typeof message.connection_id === "string") {
@@ -1351,6 +1401,8 @@ export const cleanupSoraMediaState = async (
     resolvedConnectionId = disconnectPersistence.connectionId;
   }
   clearRemoteMediaClients();
+  // 参加中接続の一覧はチャネルへの参加ごとに作り直すため、切断時に空にする
+  signals.removeAllChannelConnections();
   const localMediaStreamValue = signals.localMediaStream.value;
   const virtualBackgroundProcessorValue = signals.virtualBackgroundProcessor.value;
   const noiseSuppressionProcessorValue = signals.noiseSuppressionProcessor.value;
@@ -1486,6 +1538,8 @@ function setSoraCallbacks(
     }
     handleSpotlightEvent(message);
     handleConnectionCreatedNotify(message, soraConnection, persistence);
+    // 宛先指定の送信のために、参加中接続の一覧を通知から更新する
+    updateChannelConnections(message);
     // 他参加者が退出したらリモートクライアントを削除する
     if (isConnectionDestroyedNotify(message)) {
       removeRemoteClientCleanup(message.connection_id);
@@ -1655,6 +1709,15 @@ function setSoraCallbacks(
       type: event.type,
       data: event.data as Record<string, unknown> | undefined,
     };
+    // offer に含まれる data_channels から label と header を取り出して保持する
+    // sora-js-sdk は createSignalingEvent で new Event(eventType) を生成するため、
+    // Event.type に WebSocket 経由で受信した offer を示す "onmessage-offer" が入る
+    if (event.type === SIGNALING_EVENT_TYPE_ONMESSAGE_OFFER) {
+      const headerInfos = extractDataChannelHeaderInfos(message.data);
+      if (headerInfos !== null) {
+        signals.setDataChannelHeaderInfos(headerInfos);
+      }
+    }
     persistSignalingMessage(sessionDbIdForCallback(), connectionIdForCallback(), message);
   });
   soraConnection.on("message", (event) => {

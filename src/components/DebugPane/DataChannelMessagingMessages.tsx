@@ -53,16 +53,18 @@ function Log(props: DataChannelMessage) {
 export function DataChannelMessagingMessages() {
   const dataChannelMessagesValue = dataChannelMessages.value;
   return (
-    <>
+    <div className="flex flex-col flex-1 min-h-0">
+      {/* clear ボタンは送信フォーム (メッセージ定義の表示) の下に積む。
+          タブ内を縦方向の flex にすることで、定義の下に並べて重なりを防ぐ */}
       <div className="py-1">
         <ButtonClear />
       </div>
-      <div className="overflow-y-auto h-full">
+      <div className="overflow-y-auto flex-1 min-h-0">
         {dataChannelMessagesValue.map((message) => {
           const key = message.label + message.timestamp;
           return <Log key={key} {...message} />;
         })}
       </div>
-    </>
+    </div>
   );
 }

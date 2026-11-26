@@ -1,29 +1,106 @@
-import { useRef } from "preact/hooks";
+import { useSignal } from "@preact/signals";
+import { useEffect, useRef } from "preact/hooks";
 
-import { connectionStatus, sora, soraDataChannels } from "@/app/signals";
+import {
+  channelConnections,
+  connectionStatus,
+  dataChannelHeaderInfos,
+  sora,
+  soraDataChannels,
+} from "@/app/signals";
+import { filterAvailableReceiverConnectionIds } from "@/utils";
+
+// 宛先に選べる接続の選択肢を組み立てる
+//
+// 一覧の connection_id は 26 バイトの文字列で、 client_id が分かる場合は併記して識別しやすくする
+function connectionOptionLabel(clientId: string | null, connectionId: string): string {
+  if (clientId === null || clientId === connectionId) {
+    return connectionId;
+  }
+  return `${connectionId} (${clientId})`;
+}
 
 export function SendDataChannelMessagingMessage() {
-  const selectRef = useRef<HTMLSelectElement>(null);
-  const textareaRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  // 送信先の label。未選択なら一覧の先頭を使う
+  const selectedLabel = useSignal<string | null>(null);
+  // 宛先として選択済みの connection_id
+  const selectedReceiverConnectionIds = useSignal<string[]>([]);
   const soraValue = sora.value;
   const connectionStatusValue = connectionStatus.value;
   const dataChannelsValue = soraDataChannels.value;
-  const handleSendMessage = (): void => {
-    if (selectRef.current === null || textareaRef.current === null) {
+  const channelConnectionsValue = channelConnections.value;
+  const headerInfosValue = dataChannelHeaderInfos.value;
+
+  // 未選択なら一覧の先頭の label を使う。 dataChannels が空なら宛先を決められない
+  const firstDataChannelLabel: string | null =
+    dataChannelsValue.length > 0 ? dataChannelsValue[0].label : null;
+  const currentLabel: string | null = selectedLabel.value ?? firstDataChannelLabel;
+
+  // 選択中の接続が一覧から消えたら選択からも外す
+  useEffect(() => {
+    const available = filterAvailableReceiverConnectionIds(
+      selectedReceiverConnectionIds.value,
+      channelConnectionsValue,
+    );
+    if (available.length !== selectedReceiverConnectionIds.value.length) {
+      selectedReceiverConnectionIds.value = available;
+    }
+  }, [channelConnectionsValue, selectedReceiverConnectionIds]);
+
+  // offer の data_channels で receiver_connection_id_list を宣言したラベルだけが宛先指定に対応する
+  const canSpecifyReceivers =
+    currentLabel !== null &&
+    headerInfosValue.some(
+      (headerInfo) => headerInfo.label === currentLabel && headerInfo.hasReceiverConnectionIdList,
+    );
+
+  const toggleReceiver = (connectionId: string, checked: boolean): void => {
+    if (checked) {
+      if (selectedReceiverConnectionIds.value.includes(connectionId)) {
+        return;
+      }
+      selectedReceiverConnectionIds.value = [...selectedReceiverConnectionIds.value, connectionId];
       return;
     }
-    const label = selectRef.current.value;
-    if (soraValue && connectionStatusValue === "connected") {
-      void soraValue.sendMessage(label, new TextEncoder().encode(textareaRef.current.value));
-    }
+    selectedReceiverConnectionIds.value = selectedReceiverConnectionIds.value.filter(
+      (selectedConnectionId) => selectedConnectionId !== connectionId,
+    );
   };
+
+  const handleSendMessage = (): void => {
+    if (inputRef.current === null) {
+      return;
+    }
+    if (!soraValue || connectionStatusValue !== "connected") {
+      return;
+    }
+    const label = currentLabel;
+    if (label === null) {
+      return;
+    }
+    const message = new TextEncoder().encode(inputRef.current.value);
+    // 宛先を指定できるラベルでは sendMessage を使うと sora-js-sdk が例外を投げるため、
+    // 宣言の有無で呼び分ける
+    if (canSpecifyReceivers) {
+      void soraValue.sendMessageToReceivers(label, message, selectedReceiverConnectionIds.value);
+      return;
+    }
+    void soraValue.sendMessage(label, message);
+  };
+
+  // flex-shrink-0 を付け、後続のメッセージ一覧が増えてもフォームや
+  // メッセージ定義の表示が潰れて clear ボタンと重ならないようにする
   return (
-    <>
+    <div className="flex-shrink-0">
       <div className="flex mt-2">
         <div className="mr-1">
           <select
             name="sendDataChannelMessageLabel"
-            ref={selectRef}
+            value={currentLabel ?? ""}
+            onChange={(event) => {
+              selectedLabel.value = event.currentTarget.value;
+            }}
             className="block w-full px-3 py-1.5 pr-8 text-base leading-normal text-gray-900 bg-white border border-gray-300 rounded-md appearance-none cursor-pointer focus:outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-400/25"
           >
             {dataChannelsValue.map((datachannel) => (
@@ -38,7 +115,7 @@ export function SendDataChannelMessagingMessage() {
             className="block w-full px-3 py-1.5 text-base leading-normal text-gray-900 bg-white border border-gray-300 rounded-md focus:outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-400/25"
             placeholder="sendDataChannelMessageを指定"
             type="text"
-            ref={textareaRef}
+            ref={inputRef}
           />
         </div>
         <button
@@ -50,6 +127,70 @@ export function SendDataChannelMessagingMessage() {
           send
         </button>
       </div>
+      {canSpecifyReceivers ? (
+        <div className="mt-2">
+          <div className="mb-1" style={{ color: "#fff" }}>
+            <strong>宛先 (複数選択可):</strong>
+          </div>
+          {channelConnectionsValue.length > 0 ? (
+            <div className="flex flex-row flex-wrap gap-x-4 gap-y-1 mb-1">
+              {channelConnectionsValue.map((channelConnection) => (
+                <label
+                  key={channelConnection.connectionId}
+                  className="inline-flex items-center gap-2 cursor-pointer"
+                  style={{ color: "#fff" }}
+                >
+                  <input
+                    type="checkbox"
+                    name="sendDataChannelMessageReceiver"
+                    value={channelConnection.connectionId}
+                    checked={selectedReceiverConnectionIds.value.includes(
+                      channelConnection.connectionId,
+                    )}
+                    onChange={(event) => {
+                      toggleReceiver(channelConnection.connectionId, event.currentTarget.checked);
+                    }}
+                    className="appearance-none cursor-pointer rounded focus:outline-none focus:ring-2 focus:ring-bs-primary/25"
+                    style={{
+                      width: "16px",
+                      height: "16px",
+                      border: selectedReceiverConnectionIds.value.includes(
+                        channelConnection.connectionId,
+                      )
+                        ? "1px solid #0d6efd"
+                        : "1px solid #dee2e6",
+                      backgroundColor: selectedReceiverConnectionIds.value.includes(
+                        channelConnection.connectionId,
+                      )
+                        ? "#0d6efd"
+                        : "#fff",
+                      backgroundImage: selectedReceiverConnectionIds.value.includes(
+                        channelConnection.connectionId,
+                      )
+                        ? `url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3e%3cpath fill='none' stroke='%23fff' stroke-linecap='round' stroke-linejoin='round' stroke-width='3' d='m6 10 3 3 6-6'/%3e%3c/svg%3e")`
+                        : "none",
+                      backgroundRepeat: "no-repeat",
+                      backgroundPosition: "center",
+                      backgroundSize: "contain",
+                    }}
+                  />
+                  <span className="font-mono text-sm">
+                    {connectionOptionLabel(
+                      channelConnection.clientId,
+                      channelConnection.connectionId,
+                    )}
+                  </span>
+                </label>
+              ))}
+            </div>
+          ) : (
+            <p style={{ color: "#ccc" }}>参加中の接続はありません</p>
+          )}
+          <p style={{ color: "#aaa", fontSize: "0.85rem" }}>
+            選択件数: {selectedReceiverConnectionIds.value.length}
+          </p>
+        </div>
+      ) : null}
       {dataChannelsValue.length > 0 ? (
         <pre
           className="mt-2 p-3 rounded-md"
@@ -63,6 +204,6 @@ export function SendDataChannelMessagingMessage() {
           {JSON.stringify(dataChannelsValue, null, 2)}
         </pre>
       ) : null}
-    </>
+    </div>
   );
 }
