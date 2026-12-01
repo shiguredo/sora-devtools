@@ -67,6 +67,11 @@
 - [FIX] getUserMedia が OverconstrainedError で失敗したときアラートに失敗理由が表示されない問題を修正する
   - `name` が `Error` 以外のエラーは message が空文字列でも name を表示し、再接続と `request media` のアラート・ログにも反映する
   - @miosakuma
+- [FIX] Messaging タブの clear ボタンがメッセージ定義の表示と重なる問題を修正する
+  - メッセージ定義の表示の下に clear ボタンを並べ、定義の JSON は枠内でスクロールさせる
+  - 定義の枠の高さは画面の高さに合わせて縮め、ペインが低くても clear ボタンが画面外に出ないようにする
+  - タブヘッダーと Debug ペイン右端に出ていた不要な縦スクロールバーを表示しないようにする
+  - @miosakuma
 
 ### misc
 
@@ -87,6 +92,10 @@
   - @tailwindcss/vite: 4.3.3 -> 4.3.5
   - @types/node: 26.6.5 -> 26.6.6
   - @preact/signals-agent-vite: 0.1.3 -> 0.1.4
+  - @miosakuma
+- [UPDATE] tsconfig を app と worker に分割し、 Web Worker を `lib.webworker` で型チェックする
+  - `tsconfig.json` を solution 構成にし、 `tsconfig.app.json` と `tsconfig.worker.json` で lib と types を分ける
+  - `unicorn/prefer-global-this` を `error` に戻し、 fakeVideo worker の `self` を `globalThis` に置き換える
   - @miosakuma
 
 ## 2026.1.1
