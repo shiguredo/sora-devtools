@@ -88,11 +88,11 @@ test("Messaging: 宛先を選択すると送信ボタンが有効になる", asy
   // 宛先のチェックボックスが出るまで待ってから選択する
   await vi.waitFor(
     () => {
-      assert.isNotNull(document.querySelector(`input[name="${RECEIVER_CHECKBOX_NAME}"]`));
+      assert.isNotNull(screen.container.querySelector(`input[name="${RECEIVER_CHECKBOX_NAME}"]`));
     },
     { timeout: 5000 },
   );
-  const checkbox = document.querySelector<HTMLInputElement>(
+  const checkbox = screen.container.querySelector<HTMLInputElement>(
     `input[name="${RECEIVER_CHECKBOX_NAME}"]`,
   );
   assert.isNotNull(checkbox);
@@ -124,7 +124,7 @@ test("Messaging: 宛先指定の宣言が無い label では宛先が未選択�
   );
 
   // 宛先の選択 UI 自体が出ていないこと
-  assert.isNull(document.querySelector(`input[name="${RECEIVER_CHECKBOX_NAME}"]`));
+  assert.isNull(screen.container.querySelector(`input[name="${RECEIVER_CHECKBOX_NAME}"]`));
 });
 
 test("Messaging: 接続が切れて DataChannel が無くなると選択中の label が捨てられる", async () => {

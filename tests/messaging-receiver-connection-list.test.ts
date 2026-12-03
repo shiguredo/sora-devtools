@@ -92,7 +92,7 @@ test.describe("messaging receiver connection id list", () => {
 
       // 宛先のチェックボックスが表示されるまで待つ
       const receiverCheckbox = senderPage.locator(
-        `input[name="sendDataChannelMessageReceiver"][value="${receiverConnectionId}"]`,
+        `#sendDataChannelMessageReceiver-${receiverConnectionId}`,
       );
       await expect(receiverCheckbox).toBeVisible({ timeout: 10_000 });
       await receiverCheckbox.check();

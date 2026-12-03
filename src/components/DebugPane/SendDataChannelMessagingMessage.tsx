@@ -10,8 +10,10 @@ import {
   sora,
   soraDataChannels,
 } from "@/app/signals";
+import { FormCheck } from "@/components/ui";
+import { filterAvailableReceiverConnectionIds } from "@/dataChannelMessaging";
 import type { SoraDevtoolsState } from "@/types";
-import { filterAvailableReceiverConnectionIds, getErrorMessage } from "@/utils";
+import { getErrorMessage } from "@/utils";
 
 // 接続していないため送信できないかを判定する
 //
@@ -176,52 +178,28 @@ export function SendDataChannelMessagingMessage() {
                接続が多いときにフォームがペインを超えないよう、一覧の中だけでスクロールさせる */
             <div className="flex flex-col gap-y-1 mb-1 max-h-[30vh] overflow-y-auto">
               {channelConnectionsValue.map((channelConnection) => (
-                <label
+                <FormCheck
                   key={channelConnection.connectionId}
-                  className="inline-flex w-fit items-center gap-2 cursor-pointer"
-                  style={{ color: "#fff" }}
-                >
-                  <input
-                    type="checkbox"
-                    name="sendDataChannelMessageReceiver"
-                    value={channelConnection.connectionId}
-                    checked={selectedReceiverConnectionIds.value.includes(
-                      channelConnection.connectionId,
-                    )}
-                    onChange={(event) => {
-                      toggleReceiver(channelConnection.connectionId, event.currentTarget.checked);
-                    }}
-                    className="appearance-none cursor-pointer rounded focus:outline-none focus:ring-2 focus:ring-bs-primary/25"
-                    style={{
-                      width: "16px",
-                      height: "16px",
-                      border: selectedReceiverConnectionIds.value.includes(
+                  id={`sendDataChannelMessageReceiver-${channelConnection.connectionId}`}
+                  name="sendDataChannelMessageReceiver"
+                  checked={selectedReceiverConnectionIds.value.includes(
+                    channelConnection.connectionId,
+                  )}
+                  onChange={(event) => {
+                    // FormCheck の onChange は Event を受けるため、 input に絞って checked を読む
+                    const target = event.target as HTMLInputElement;
+                    toggleReceiver(channelConnection.connectionId, target.checked);
+                  }}
+                  className="w-fit text-white"
+                  label={
+                    <span className="font-mono text-sm">
+                      {connectionOptionLabel(
+                        channelConnection.clientId,
                         channelConnection.connectionId,
-                      )
-                        ? "1px solid #0d6efd"
-                        : "1px solid #dee2e6",
-                      backgroundColor: selectedReceiverConnectionIds.value.includes(
-                        channelConnection.connectionId,
-                      )
-                        ? "#0d6efd"
-                        : "#fff",
-                      backgroundImage: selectedReceiverConnectionIds.value.includes(
-                        channelConnection.connectionId,
-                      )
-                        ? `url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3e%3cpath fill='none' stroke='%23fff' stroke-linecap='round' stroke-linejoin='round' stroke-width='3' d='m6 10 3 3 6-6'/%3e%3c/svg%3e")`
-                        : "none",
-                      backgroundRepeat: "no-repeat",
-                      backgroundPosition: "center",
-                      backgroundSize: "contain",
-                    }}
-                  />
-                  <span className="font-mono text-sm">
-                    {connectionOptionLabel(
-                      channelConnection.clientId,
-                      channelConnection.connectionId,
-                    )}
-                  </span>
-                </label>
+                      )}
+                    </span>
+                  }
+                />
               ))}
             </div>
           ) : (

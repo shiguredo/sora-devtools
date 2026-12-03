@@ -4,6 +4,7 @@ import type { ConnectionPublisher, ConnectionSubscriber, TransportType } from "s
 import Sora from "sora-js-sdk";
 
 import { SIGNALING_EVENT_TYPE_ONMESSAGE_OFFER } from "./../constants.ts";
+import { extractDataChannelHeaderInfos } from "./../dataChannelMessaging.ts";
 import type {
   ChannelConnection,
   ConnectionOptionsState,
@@ -29,7 +30,6 @@ import {
   createGetDisplayMediaVideoConstraints,
   createSignalingURL,
   createVideoConstraints,
-  extractDataChannelHeaderInfos,
   getBlurRadiusNumber,
   getDevices,
   getErrorMessage,
@@ -1713,9 +1713,9 @@ function setSoraCallbacks(
     // sora-js-sdk は createSignalingEvent で new Event(eventType) を生成するため、
     // Event.type に WebSocket 経由で受信した offer を示す "onmessage-offer" が入る
     if (event.type === SIGNALING_EVENT_TYPE_ONMESSAGE_OFFER) {
-      const headerInfos = extractDataChannelHeaderInfos(message.data);
-      if (headerInfos !== null) {
-        signals.setDataChannelHeaderInfos(headerInfos);
+      const dataChannelHeaderInfos = extractDataChannelHeaderInfos(message.data);
+      if (dataChannelHeaderInfos !== null) {
+        signals.setDataChannelHeaderInfos(dataChannelHeaderInfos);
       }
     }
     persistSignalingMessage(sessionDbIdForCallback(), connectionIdForCallback(), message);
