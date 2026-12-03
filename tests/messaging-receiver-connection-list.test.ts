@@ -99,7 +99,10 @@ test.describe("messaging receiver connection id list", () => {
 
       // 送信する
       await senderPage.fill('input[placeholder="sendDataChannelMessageを指定"]', "hello receiver");
-      await senderPage.getByRole("button", { name: "send", exact: true }).click();
+      // CODEBASE.md の timeout 上限 10 秒に合わせて明示する (省略すると Playwright の既定 30 秒になる)
+      await senderPage
+        .getByRole("button", { name: "send", exact: true })
+        .click({ timeout: 10_000 });
 
       // 宛先にだけ届くこと
       await expect(receiverPage.getByText("hello receiver")).toBeVisible({ timeout: 10_000 });
@@ -112,7 +115,9 @@ test.describe("messaging receiver connection id list", () => {
     }
   });
 
-  test("宣言の無い label では宛先の選択 UI が出ない", async ({ page }) => {
+  test("宣言の無い label では宛先の選択 UI が出ず、宛先を指定せずに送信できる", async ({
+    browser,
+  }) => {
     // Sora の接続情報が未設定なら即 fail する
     const env = requireSoraConnectionEnv();
     const channelId = `${env.channelIdPrefix}messaging-no-receiver-list`;
@@ -120,23 +125,60 @@ test.describe("messaging receiver connection id list", () => {
     // receiver_connection_id_list を宣言していない DataChannel だけを持つ
     const dataChannels = JSON.stringify([{ label: MESSAGING_LABEL, direction: "sendrecv" }]);
 
-    const devtools = new DevtoolsPage(page);
-    await devtools.navigate({
-      role: "sendrecv",
-      channelId,
-      signalingUrlCandidates: [env.signalingUrl],
-      accessToken: env.accessToken,
-      dataChannels,
-      debug: true,
-      debugType: "messaging",
-    });
-    await page.locator('button[name="connect"]').waitFor({ timeout: 10_000 });
-    await devtools.connect();
-    await devtools.waitForConnection(10_000);
+    // 送信者と受信者を別コンテキストで用意する
+    const senderContext = await browser.newContext();
+    const receiverContext = await browser.newContext();
+    const senderPage = await senderContext.newPage();
+    const receiverPage = await receiverContext.newPage();
+    const sender = new DevtoolsPage(senderPage);
+    const receiver = new DevtoolsPage(receiverPage);
 
-    // 宛先の選択 UI は表示されないこと
-    await expect(page.locator('input[name="sendDataChannelMessageReceiver"]')).toHaveCount(0);
-    // 従来どおり本文の入力欄と送信ボタンは使えること
-    await expect(page.locator('input[placeholder="sendDataChannelMessageを指定"]')).toBeVisible();
+    try {
+      await receiver.navigate({
+        role: "sendrecv",
+        channelId,
+        signalingUrlCandidates: [env.signalingUrl],
+        accessToken: env.accessToken,
+        dataChannels,
+        debug: true,
+        debugType: "messaging",
+      });
+      await receiverPage.locator('button[name="connect"]').waitFor({ timeout: 10_000 });
+      await receiver.connect();
+      await receiver.waitForConnection(10_000);
+
+      await sender.navigate({
+        role: "sendrecv",
+        channelId,
+        signalingUrlCandidates: [env.signalingUrl],
+        accessToken: env.accessToken,
+        dataChannels,
+        debug: true,
+        debugType: "messaging",
+      });
+      await senderPage.locator('button[name="connect"]').waitFor({ timeout: 10_000 });
+      await sender.connect();
+      await sender.waitForConnection(10_000);
+
+      // 宛先の選択 UI は表示されないこと
+      await expect(senderPage.locator('input[name="sendDataChannelMessageReceiver"]')).toHaveCount(
+        0,
+        { timeout: 10_000 },
+      );
+      // 従来どおり本文の入力欄と送信ボタンは使えること
+      await expect(
+        senderPage.locator('input[placeholder="sendDataChannelMessageを指定"]'),
+      ).toBeVisible({ timeout: 10_000 });
+
+      // 宛先を指定せずに送信すると、宣言の無い label では sendMessage が使われて全員に届くこと
+      await senderPage.fill('input[placeholder="sendDataChannelMessageを指定"]', "hello all");
+      await senderPage
+        .getByRole("button", { name: "send", exact: true })
+        .click({ timeout: 10_000 });
+      await expect(receiverPage.getByText("hello all")).toBeVisible({ timeout: 10_000 });
+    } finally {
+      await senderContext.close();
+      await receiverContext.close();
+    }
   });
 });
