@@ -10,6 +10,21 @@ export type Role = "sendrecv" | "sendonly" | "recvonly";
 // 空文字 (= 未指定扱い) を URL に乗せたい場合は `videoCodecType: undefined` を使う
 export type VideoCodecType = "VP8" | "VP9" | "AV1" | "H264" | "H265";
 
+// e2e テストで指定可能な Debug パネルのタブ
+// `src/constants.ts` の `DEBUG_TYPES` と一致させる。新メンバが追加された場合は本型を追従させる
+// 不正な値を渡すと src 側のホワイトリスト検証で無視され、タブが既定値のまま開いてテストが通ってしまうため、
+// 型で防ぐ
+export type DebugType =
+  | "log"
+  | "notify"
+  | "push"
+  | "stats"
+  | "timeline"
+  | "signaling"
+  | "messaging"
+  | "rpc"
+  | "codec";
+
 // Devtools ページに渡す接続パラメータ
 // `signalingUrlCandidates` / `metadata` の JSON 化は本 Page Object の `navigate` 内で行う
 // `parseQueryString` が受け付けないキー ( `multistream` 等) は意図的に含めない
@@ -19,10 +34,16 @@ export interface ConnectionParams {
   signalingUrlCandidates: string[];
   accessToken: string;
   videoCodecType?: VideoCodecType;
+  // `dataChannels` パラメータに渡す JSON 文字列。指定すると URL で DataChannel を設定する
+  dataChannels?: string;
+  // Debug パネルを開くかどうか
+  debug?: boolean;
+  // Debug パネルで開くタブ。`debug` が true のときだけ指定する
+  debugType?: DebugType;
 }
 
 // Devtools ページの操作をカプセル化する Page Object
-// `DevtoolsPage` / `Role` / `VideoCodecType` / `ConnectionParams` はすべて named export とする (default export は使わない)
+// `DevtoolsPage` / `Role` / `VideoCodecType` / `DebugType` / `ConnectionParams` はすべて named export とする (default export は使わない)
 export class DevtoolsPage {
   // 既存テストと同じくベース URL はクラス内に集約する
   // `playwright.config.ts` に `use.baseURL` は無いため絶対 URL を使う
@@ -44,7 +65,8 @@ export class DevtoolsPage {
   }
 
   // 論理パラメータを URLSearchParams に組み立て、`page.goto` で遷移する
-  // query のキーは channelId / role / signalingUrlCandidates / metadata と、指定時のみ videoCodecType
+  // query のキーは channelId / role / signalingUrlCandidates / metadata と、
+  // 指定時のみ videoCodecType / dataChannels / debug / debugType
   // `signalingUrlCandidates` が空配列なら Error を throw する
   async navigate(params: ConnectionParams): Promise<void> {
     if (params.signalingUrlCandidates.length === 0) {
@@ -60,6 +82,18 @@ export class DevtoolsPage {
 
     if (params.videoCodecType !== undefined) {
       query.set("videoCodecType", params.videoCodecType);
+    }
+
+    if (params.dataChannels !== undefined) {
+      query.set("dataChannels", params.dataChannels);
+    }
+
+    if (params.debug === true) {
+      query.set("debug", "true");
+    }
+
+    if (params.debugType !== undefined) {
+      query.set("debugType", params.debugType);
     }
 
     await this.page.goto(`${DevtoolsPage.DEVTOOLS_URL}?${query.toString()}`);

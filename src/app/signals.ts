@@ -19,6 +19,8 @@ import FakeVideoWorker from "../workers/fakeVideo.worker.ts?worker";
 import type {
   AlertMessage,
   ApiObject,
+  ChannelConnection,
+  DataChannelHeaderInfo,
   DataChannelMessage,
   DebugType,
   LogMessage,
@@ -183,6 +185,15 @@ export const remoteClients = signal<RemoteClient[]>([]);
 export const prevStatsReport = signal<RTCStats[]>([]);
 export const statsReport = signal<RTCStats[]>([]);
 export const soraDataChannels = signal<DataChannelConfiguration[]>([]);
+// チャネルに参加している接続の一覧
+//
+// connection.created / connection.destroyed の通知から維持する。remoteClients は映像表示用で
+// track を受信した接続しか入らないため、宛先指定には使わない
+export const channelConnections = signal<ChannelConnection[]>([]);
+// offer の data_channels から取り出した label と header の組
+//
+// 宛先指定の送信ができるラベルかを判定するために保持する
+export const dataChannelHeaderInfos = signal<DataChannelHeaderInfo[]>([]);
 export const turnUrl = signal<string | null>(null);
 
 // --- 派生状態 ---
@@ -444,6 +455,11 @@ export const setVideoAV1Params = (value: string): void => {
 };
 export const setSora = (value: ConnectionPublisher | ConnectionSubscriber | null): void => {
   sora.value = value;
+  // 接続オブジェクトが変わったらチャネルに紐づく情報は作り直す
+  // 再接続で前のセッションの一覧が残ると存在しない connection_id に送ってしまうため
+  // null の場合だけでなく新しい接続を設定する場合もクリアする
+  channelConnections.value = [];
+  dataChannelHeaderInfos.value = [];
   if (!value) {
     soraDataChannels.value = [];
   }
@@ -490,6 +506,37 @@ export const setSoraReconnectingTrials = (value: number): void => {
 };
 export const setSoraDataChannels = (dataChannel: DataChannelConfiguration): void => {
   soraDataChannels.value = [...soraDataChannels.value, dataChannel];
+};
+// 参加中接続の一覧に 1 件追加する
+//
+// 同じ connection_id が既にある場合は要素を増やさず、 client_id だけを最新の通知の値で更新する。
+// 通知に client_id が含まれない場合は既存の値を残す
+export const setChannelConnection = (channelConnection: ChannelConnection): void => {
+  const exists = channelConnections.value.some(
+    (connection) => connection.connectionId === channelConnection.connectionId,
+  );
+  if (!exists) {
+    channelConnections.value = [...channelConnections.value, channelConnection];
+    return;
+  }
+  channelConnections.value = channelConnections.value.map((connection) => {
+    if (connection.connectionId !== channelConnection.connectionId) {
+      return connection;
+    }
+    return {
+      connectionId: connection.connectionId,
+      clientId: channelConnection.clientId ?? connection.clientId,
+    };
+  });
+};
+export const removeChannelConnection = (connectionId: string): void => {
+  channelConnections.value = channelConnections.value.filter(
+    (connection) => connection.connectionId !== connectionId,
+  );
+};
+// offer の data_channels から取り出した label と header の組を丸ごと差し替える
+export const setDataChannelHeaderInfos = (headerInfos: DataChannelHeaderInfo[]): void => {
+  dataChannelHeaderInfos.value = headerInfos;
 };
 export const setLocalMediaStream = (mediaStream: MediaStream | null): void => {
   if (localMediaStream.value) {
@@ -875,6 +922,8 @@ function resetSoraConnectionState(): void {
   prevStatsReport.value = [];
   statsReport.value = [];
   soraDataChannels.value = [];
+  channelConnections.value = [];
+  dataChannelHeaderInfos.value = [];
   turnUrl.value = null;
 }
 

@@ -43,6 +43,23 @@ export interface RemoteClient {
   connectionId: string;
 }
 
+// チャネルに参加している接続の一覧の要素
+//
+// connection.created / connection.destroyed の通知から作る。映像の受信有無に関わらず一覧に入る。
+// client_id は sora.conf の signaling_notify_client_id が false のとき通知に含まれないため nullable とする
+export interface ChannelConnection {
+  connectionId: string;
+  clientId: string | null;
+}
+
+// offer の data_channels から取り出した DataChannel の header 情報
+//
+// 宛先指定の送信ができるラベルかどうかを判定するために、 label と header をペアで保持する
+export interface DataChannelHeaderInfo {
+  label: string;
+  hasReceiverConnectionIdList: boolean;
+}
+
 export interface SoraDevtoolsState {
   alertMessages: AlertMessage[];
   audio: boolean;

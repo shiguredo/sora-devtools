@@ -3,7 +3,10 @@ import { VirtualBackgroundProcessor } from "@shiguredo/virtual-background";
 import type { ConnectionPublisher, ConnectionSubscriber, TransportType } from "sora-js-sdk";
 import Sora from "sora-js-sdk";
 
+import { SIGNALING_EVENT_TYPE_ONMESSAGE_OFFER } from "./../constants.ts";
+import { extractDataChannelHeaderInfos } from "./../dataChannelMessaging.ts";
 import type {
+  ChannelConnection,
   ConnectionOptionsState,
   Json,
   LogMessage,
@@ -1179,6 +1182,53 @@ export const isConnectionDestroyedNotify = (
 ): message is SoraNotifyMessage & { connection_id: string } =>
   message.event_type === "connection.destroyed" && typeof message.connection_id === "string";
 
+// 通知の値から参加中接続の一覧の要素を組み立てる
+//
+// client_id は sora.conf の signaling_notify_client_id が false のとき通知に含まれないため、
+// 文字列のときだけ値を入れ、それ以外は null とする
+export function createChannelConnection(source: {
+  connection_id?: string;
+  client_id?: string;
+}): ChannelConnection | null {
+  if (typeof source.connection_id !== "string") {
+    return null;
+  }
+  return {
+    connectionId: source.connection_id,
+    clientId: typeof source.client_id === "string" ? source.client_id : null,
+  };
+}
+
+// connection.created / connection.destroyed の notify から参加中接続の一覧を更新する
+//
+// connection.created は自身の接続時にも届き、その data にチャネルへすでに参加している接続の一覧が入る。
+// 自身以外の接続が参加したときの connection.created と、 connection.destroyed も同じ一覧に反映する。
+// connection_id が通知されない設定では宛先を特定できないため、一覧には積まない
+export function updateChannelConnections(message: SoraNotifyMessage): void {
+  if (message.event_type === "connection.created") {
+    for (const connection of message.data ?? []) {
+      const channelConnection = createChannelConnection(connection);
+      if (channelConnection === null) {
+        continue;
+      }
+      signals.setChannelConnection(channelConnection);
+    }
+    // 自身の connection_id は connection.created 時点の値を signals.connectionId に保持している。
+    // sora.value.connectionId は SDK が disconnect コールバック前に null 化するため使わない
+    const selfConnectionId = signals.connectionId.value;
+    const channelConnection = createChannelConnection(message);
+    // 自身は宛先にできないため一覧には積まない
+    if (channelConnection === null || channelConnection.connectionId === selfConnectionId) {
+      return;
+    }
+    signals.setChannelConnection(channelConnection);
+    return;
+  }
+  if (isConnectionDestroyedNotify(message)) {
+    signals.removeChannelConnection(message.connection_id);
+  }
+}
+
 // スポットライトイベントを処理する
 function handleSpotlightEvent(message: SoraNotifyMessage): void {
   if (message.event_type === "spotlight.focused" && typeof message.connection_id === "string") {
@@ -1215,17 +1265,19 @@ function handleConnectionCreatedNotify(
       signals.setSoraClientId(message.client_id);
     }
     // 接続時点で存在する remote client の client_id を保存する
+    // connection_id / client_id の取り出しは createChannelConnection に揃える。
+    // client_id は通知に含まれないことがあるため、取得できた場合だけ反映する
     if (Array.isArray(message.data)) {
       for (const remoteClient of message.data) {
-        if (
-          typeof remoteClient.connection_id === "string" &&
-          typeof remoteClient.client_id === "string"
-        ) {
-          signals.setSoraRemoteClientId({
-            connectionId: remoteClient.connection_id,
-            clientId: remoteClient.client_id,
-          });
+        const channelConnection = createChannelConnection(remoteClient);
+        const clientId = channelConnection?.clientId;
+        if (channelConnection === null || clientId === null || clientId === undefined) {
+          continue;
         }
+        signals.setSoraRemoteClientId({
+          connectionId: channelConnection.connectionId,
+          clientId,
+        });
       }
     }
     // セッション永続化: session_id / connection_id を UPDATE し connections を INSERT する
@@ -1486,6 +1538,8 @@ function setSoraCallbacks(
     }
     handleSpotlightEvent(message);
     handleConnectionCreatedNotify(message, soraConnection, persistence);
+    // 宛先指定の送信のために、参加中接続の一覧を通知から更新する
+    updateChannelConnections(message);
     // 他参加者が退出したらリモートクライアントを削除する
     if (isConnectionDestroyedNotify(message)) {
       removeRemoteClientCleanup(message.connection_id);
@@ -1655,6 +1709,15 @@ function setSoraCallbacks(
       type: event.type,
       data: event.data as Record<string, unknown> | undefined,
     };
+    // offer に含まれる data_channels から label と header を取り出して保持する
+    // sora-js-sdk は createSignalingEvent で new Event(eventType) を生成するため、
+    // Event.type に WebSocket 経由で受信した offer を示す "onmessage-offer" が入る
+    if (event.type === SIGNALING_EVENT_TYPE_ONMESSAGE_OFFER) {
+      const dataChannelHeaderInfos = extractDataChannelHeaderInfos(message.data);
+      if (dataChannelHeaderInfos !== null) {
+        signals.setDataChannelHeaderInfos(dataChannelHeaderInfos);
+      }
+    }
     persistSignalingMessage(sessionDbIdForCallback(), connectionIdForCallback(), message);
   });
   soraConnection.on("message", (event) => {

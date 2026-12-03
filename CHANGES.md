@@ -33,9 +33,15 @@
   - @voluntas
 - [ADD] preact-iso を導入して /sessions ページへのルーティング基盤を追加する
   - @voluntas
+- [ADD] Messaging タブで宛先の connection_id を参加中接続の一覧から選んで DataChannel メッセージを送信できるようにする
+  - `receiver_connection_id_list` を宣言した label でのみ宛先の選択 UI を表示し、宛先が未選択のときは送信ボタンを無効にする
+  - @miosakuma
 - [UPDATE] Sessions ボタンをトグルにして /sessions と DevTools を往復できるようにする
   - @voluntas
 - [UPDATE] sora-js-sdk のバージョンを 2026.2.0-canary.1 に上げる
+  - @miosakuma
+- [UPDATE] sora-js-sdk のバージョンを 2026.2.0-canary.2 に上げる
+  - sendMessageToReceivers が利用できるようにする
   - @miosakuma
 - [UPDATE] Preact を 11.1.0 に更新する
   - `@preact/signals` を 2.11.4 に更新する
