@@ -18,7 +18,6 @@ import { getErrorMessage } from "@/utils";
 // 接続していないため送信できないかを判定する
 //
 // connectionStatus が connected 以外 (接続中 / 切断中 / 切断済み) や sora が無いときは送信できない。
-// sora-js-sdk の sendMessage 系は接続していないと何もしないため、押せても無反応になるだけになる
 function isSendDisabledByConnection(
   soraValue: ConnectionPublisher | ConnectionSubscriber | null,
   connectionStatusValue: SoraDevtoolsState["soraContents"]["connectionStatus"],
@@ -55,7 +54,6 @@ export function SendDataChannelMessagingMessage() {
 
   // 接続が切れて DataChannel の一覧が空になったら、選択中の label も捨てる
   // 次の接続で label の構成が変わったときに、存在しない label が選択されたままになるのを防ぐ。
-  // re-offer では label の構成は変わらないため、空になった場合だけを扱えば十分
   useEffect(() => {
     if (dataChannelsValue.length === 0) {
       selectedLabel.value = null;
@@ -63,8 +61,6 @@ export function SendDataChannelMessagingMessage() {
   }, [dataChannelsValue.length, selectedLabel]);
 
   // 選択中の接続が一覧から消えたら選択からも外す
-  // useEffect の依存配列に signal オブジェクトを置いても値の変化を検出できないため、
-  // signal を読む effect は購読が明示される useSignalEffect を使う
   useSignalEffect(() => {
     const available = filterAvailableReceiverConnectionIds(
       selectedReceiverConnectionIds.value,
@@ -113,7 +109,6 @@ export function SendDataChannelMessagingMessage() {
     const message = new TextEncoder().encode(inputRef.current.value);
     // 宛先指定のラベルでは sendMessage が例外になるため宣言の有無で呼び分ける。
     // 例外は sora-js-sdk 由来なので「Sora error」として alert に載せる。
-    // 捨てると送信できなかったことが利用者に伝わらない
     try {
       if (canSpecifyReceivers) {
         await soraValue.sendMessageToReceivers(label, message, selectedReceiverConnectionIds.value);
