@@ -47,7 +47,7 @@ MESSAGING で確認した仕様を以下にまとめる。
 
 - `receiver_connection_id_list` を宣言できるのは `direction` が `sendrecv` または `sendonly` の label のみ
 - メッセージを送れるかどうかは `direction` だけに影響され、接続の `role` には影響されない。 `role` が `recvonly` の接続でも、 `direction` が `sendrecv` の label なら送信できる
-- この機能には `data_channel_signaling` が有効になっている必要がある。無効の場合、 DataChannel 自体が作られないため送信できない
+- この機能には DataChannel シグナリングが有効になっている必要がある。加えて Sora 側の `sora.conf` で `data_channel_messaging` を `true` にする必要がある。どちらかが無効の場合、メッセージング用の DataChannel が作られないため送信できない
 - 宛先ヘッダーの `count` が 0、バイト数が足りない、空のメッセージを送信した場合、 Sora は送信者を切断する
 - 自身の `connection_id` を指定しても自身には届かない
 
@@ -73,7 +73,7 @@ MESSAGING で確認した仕様を以下にまとめる。
 
 ### offer の header
 
-- `src/utils.ts` の `extractDataChannelHeaderInfos` で、 offer の `data_channels` から label と `receiver_connection_id_list` の宣言有無を抽出する。保持する型は `DataChannelHeaderInfo`
+- `src/dataChannelMessaging.ts` の `extractDataChannelHeaderInfos` で、 offer の `data_channels` から label と `receiver_connection_id_list` の宣言有無を抽出する。保持する型は `DataChannelHeaderInfo`
 - 保持先は `src/app/signals.ts` の `dataChannelHeaderInfos` とし、 `signaling` コールバックで `Event.type` が `onmessage-offer` のときだけ更新する
   - SDK の `signaling` コールバックは `new Event(eventType)` で作られるため、 `Event.type` に SDK 内部のイベント名が入る。この文字列は SDK が公開していないため、 `src/constants.ts` の `SIGNALING_EVENT_TYPE_ONMESSAGE_OFFER` として devtools 側で保持する
   - `data_channels` を含まないシグナリングでは `extractDataChannelHeaderInfos` が `null` を返し、保持済みの情報を上書きしない
@@ -116,7 +116,7 @@ MESSAGING で確認した仕様を以下にまとめる。
 - `src/app/signals.ts` に参加中接続の一覧 (`channelConnections`) と offer の header 情報 (`dataChannelHeaderInfos`) の signal と、追加・削除・一括クリア・差し替えの setter を追加する。 `setSora` で一覧と header 情報を空にする
 - `src/app/actions.ts` に `createChannelConnection` と `updateChannelConnections` を追加し、 notify コールバックから呼ぶ。 `connection.created` の `data` と通知本体から積み、 `connection.destroyed` から削除する
 - `src/app/actions.ts` の `signaling` コールバックで、 `Event.type` が `SIGNALING_EVENT_TYPE_ONMESSAGE_OFFER` のとき `extractDataChannelHeaderInfos` の結果を保持する
-- `src/utils.ts` に `extractDataChannelHeaderInfos` と `filterAvailableReceiverConnectionIds` を追加する
+- `src/dataChannelMessaging.ts` に `extractDataChannelHeaderInfos` と `filterAvailableReceiverConnectionIds` を追加する
 - `src/constants.ts` に `SIGNALING_EVENT_TYPE_ONMESSAGE_OFFER` を追加する
 - `src/components/DebugPane/SendDataChannelMessagingMessage.tsx` で、宛先の選択 UI の表示、送信可否の判定、 `sendMessageToReceivers` と `sendMessage` の呼び分け、例外の alert 表示を実装する
 - `sora-js-sdk` を `2026.2.0-canary.2` に上げる
