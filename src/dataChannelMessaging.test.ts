@@ -56,24 +56,20 @@ test("extractDataChannelHeaderInfos: label が文字列でない要素は無視�
   assert.deepEqual(result, [{ label: "#devtools", hasReceiverConnectionIdList: true }]);
 });
 
-test("filterAvailableReceiverConnectionIds: 一覧に残っている接続だけを返す", () => {
+test("filterAvailableReceiverConnectionIds: 一覧との積集合を返す", () => {
   // 切断された接続は一覧から消えるため、選択状態からも外れること
-  const result = filterAvailableReceiverConnectionIds(
-    ["AAAA", "BBBB"],
-    [{ connectionId: "AAAA", clientId: "client1" }],
+  assert.deepEqual(
+    filterAvailableReceiverConnectionIds(
+      ["AAAA", "BBBB"],
+      [{ connectionId: "AAAA", clientId: "client1" }],
+    ),
+    ["AAAA"],
   );
-  assert.deepEqual(result, ["AAAA"]);
-});
-
-test("filterAvailableReceiverConnectionIds: 選択が空なら空配列を返す", () => {
   // 宛先を選んでいなければ何も返さないこと
   assert.deepEqual(
     filterAvailableReceiverConnectionIds([], [{ connectionId: "AAAA", clientId: null }]),
     [],
   );
-});
-
-test("filterAvailableReceiverConnectionIds: 一覧が空なら選択も空になる", () => {
   // 接続が全て切れたら選択も空になること
   assert.deepEqual(filterAvailableReceiverConnectionIds(["AAAA"], []), []);
 });

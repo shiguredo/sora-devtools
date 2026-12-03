@@ -90,14 +90,6 @@ export const DEBUG_TYPES = [
   "codec",
 ] as const;
 
-// sora-js-sdk が signaling コールバックへ渡すイベントの type
-//
-// SDK は createSignalingEvent で new Event(eventType) を生成するため、 Event.type に
-// writeWebSocketSignalingLog へ渡した文字列がそのまま入る。 WebSocket 経由で offer を
-// 受信したときは "onmessage-offer" になる。 SDK はこの文字列を公開定数にしていないため
-// devtools 側で保持する
-export const SIGNALING_EVENT_TYPE_ONMESSAGE_OFFER = "onmessage-offer";
-
 export const AUDIO_CONTENT_HINTS = ["", "speech", "speech-recognition", "music"] as const;
 
 export const VIDEO_CONTENT_HINTS = ["", "motion", "detail", "text"] as const;
@@ -122,6 +114,14 @@ export const ROLES = ["sendrecv", "sendonly", "recvonly"] as const;
 export const FACING_MODES = ["", "front", "back"] as const;
 
 export const INSTRUCTIONS = instructionsJSON as Record<string, { description: string } | null>;
+
+// sora-js-sdk が signaling コールバックへ渡すイベントの type
+//
+// SDK は createSignalingEvent で new Event(eventType) を生成するため、 Event.type に
+// writeWebSocketSignalingLog へ渡した文字列がそのまま入る。 WebSocket 経由で offer を
+// 受信したときは "onmessage-offer" になる。 SDK はこの文字列を公開定数にしていないため
+// devtools 側で保持する
+export const SIGNALING_EVENT_TYPE_ONMESSAGE_OFFER = "onmessage-offer";
 
 // ビルド時に Vite の define で埋め込まれる Sessions 機能の有効フラグ
 // VITE_ENABLE_SESSIONS=true のビルドでのみ true になる
