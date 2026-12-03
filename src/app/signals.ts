@@ -455,11 +455,13 @@ export const setVideoAV1Params = (value: string): void => {
 };
 export const setSora = (value: ConnectionPublisher | ConnectionSubscriber | null): void => {
   sora.value = value;
+  // 接続オブジェクトが変わったらチャネルに紐づく情報は作り直す
+  // 再接続で前のセッションの一覧が残ると存在しない connection_id に送ってしまうため
+  // null の場合だけでなく新しい接続を設定する場合もクリアする
+  channelConnections.value = [];
+  dataChannelHeaderInfos.value = [];
   if (!value) {
     soraDataChannels.value = [];
-    // 接続が無くなったら参加中接続の一覧と header の情報も保持し続ける意味がない
-    channelConnections.value = [];
-    dataChannelHeaderInfos.value = [];
   }
 };
 export const setSoraSessionId = (value: string | null): void => {
@@ -507,26 +509,25 @@ export const setSoraDataChannels = (dataChannel: DataChannelConfiguration): void
 };
 // 参加中接続の一覧に 1 件追加する
 //
-// 同じ connection_id が既にある場合は client_id / bundle_id を最新の通知の値で上書きする。
-// connection.created の data で先に入れた情報を、後続の通知で補完できるようにするため
+// 同じ connection_id が既にある場合は要素を増やさず、 client_id だけを最新の通知の値で更新する。
+// 通知に client_id が含まれない場合は既存の値を残す
 export const setChannelConnection = (channelConnection: ChannelConnection): void => {
   const exists = channelConnections.value.some(
     (connection) => connection.connectionId === channelConnection.connectionId,
   );
-  if (exists) {
-    channelConnections.value = channelConnections.value.map((connection) => {
-      if (connection.connectionId === channelConnection.connectionId) {
-        return {
-          connectionId: connection.connectionId,
-          clientId: channelConnection.clientId ?? connection.clientId,
-          bundleId: channelConnection.bundleId ?? connection.bundleId,
-        };
-      }
-      return connection;
-    });
+  if (!exists) {
+    channelConnections.value = [...channelConnections.value, channelConnection];
     return;
   }
-  channelConnections.value = [...channelConnections.value, channelConnection];
+  channelConnections.value = channelConnections.value.map((connection) => {
+    if (connection.connectionId !== channelConnection.connectionId) {
+      return connection;
+    }
+    return {
+      connectionId: connection.connectionId,
+      clientId: channelConnection.clientId ?? connection.clientId,
+    };
+  });
 };
 export const removeChannelConnection = (connectionId: string): void => {
   channelConnections.value = channelConnections.value.filter(

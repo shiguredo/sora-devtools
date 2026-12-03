@@ -1184,12 +1184,11 @@ export const isConnectionDestroyedNotify = (
 
 // 通知の値から参加中接続の一覧の要素を組み立てる
 //
-// client_id / bundle_id は sora.conf の設定で通知に含まれないことがあるため、
+// client_id は sora.conf の signaling_notify_client_id が false のとき通知に含まれないため、
 // 文字列のときだけ値を入れ、それ以外は null とする
 export function createChannelConnection(source: {
   connection_id?: string;
   client_id?: string;
-  bundle_id?: string;
 }): ChannelConnection | null {
   if (typeof source.connection_id !== "string") {
     return null;
@@ -1197,7 +1196,6 @@ export function createChannelConnection(source: {
   return {
     connectionId: source.connection_id,
     clientId: typeof source.client_id === "string" ? source.client_id : null,
-    bundleId: typeof source.bundle_id === "string" ? source.bundle_id : null,
   };
 }
 
@@ -1215,7 +1213,9 @@ export function updateChannelConnections(message: SoraNotifyMessage): void {
       }
       signals.setChannelConnection(channelConnection);
     }
-    const selfConnectionId = signals.sora.value?.connectionId;
+    // 自身の connection_id は connection.created 時点の値を signals.connectionId に保持している。
+    // sora.value.connectionId は SDK が disconnect コールバック前に null 化するため使わない
+    const selfConnectionId = signals.connectionId.value;
     const channelConnection = createChannelConnection(message);
     // 自身は宛先にできないため一覧には積まない
     if (channelConnection === null || channelConnection.connectionId === selfConnectionId) {
@@ -1265,17 +1265,19 @@ function handleConnectionCreatedNotify(
       signals.setSoraClientId(message.client_id);
     }
     // 接続時点で存在する remote client の client_id を保存する
+    // connection_id / client_id の取り出しは createChannelConnection に揃える。
+    // client_id は通知に含まれないことがあるため、取得できた場合だけ反映する
     if (Array.isArray(message.data)) {
       for (const remoteClient of message.data) {
-        if (
-          typeof remoteClient.connection_id === "string" &&
-          typeof remoteClient.client_id === "string"
-        ) {
-          signals.setSoraRemoteClientId({
-            connectionId: remoteClient.connection_id,
-            clientId: remoteClient.client_id,
-          });
+        const channelConnection = createChannelConnection(remoteClient);
+        const clientId = channelConnection?.clientId;
+        if (channelConnection === null || clientId === null || clientId === undefined) {
+          continue;
         }
+        signals.setSoraRemoteClientId({
+          connectionId: channelConnection.connectionId,
+          clientId,
+        });
       }
     }
     // セッション永続化: session_id / connection_id を UPDATE し connections を INSERT する
@@ -1401,8 +1403,6 @@ export const cleanupSoraMediaState = async (
     resolvedConnectionId = disconnectPersistence.connectionId;
   }
   clearRemoteMediaClients();
-  // 参加中接続の一覧はチャネルへの参加ごとに作り直すため、切断時に空にする
-  signals.removeAllChannelConnections();
   const localMediaStreamValue = signals.localMediaStream.value;
   const virtualBackgroundProcessorValue = signals.virtualBackgroundProcessor.value;
   const noiseSuppressionProcessorValue = signals.noiseSuppressionProcessor.value;

@@ -1,15 +1,28 @@
-import { useSignal } from "@preact/signals";
+import { useSignal, useSignalEffect } from "@preact/signals";
 import { useEffect, useRef } from "preact/hooks";
+import type { ConnectionPublisher, ConnectionSubscriber } from "sora-js-sdk";
 
 import {
   channelConnections,
   connectionStatus,
   dataChannelHeaderInfos,
-  setAPIErrorAlertMessage,
+  setSoraErrorAlertMessage,
   sora,
   soraDataChannels,
 } from "@/app/signals";
+import type { SoraDevtoolsState } from "@/types";
 import { filterAvailableReceiverConnectionIds, getErrorMessage } from "@/utils";
+
+// 接続していないため送信できないかを判定する
+//
+// connectionStatus が connected 以外 (接続中 / 切断中 / 切断済み) や sora が無いときは送信できない。
+// sora-js-sdk の sendMessage 系は接続していないと何もしないため、押せても無反応になるだけになる
+function isSendDisabledByConnection(
+  soraValue: ConnectionPublisher | ConnectionSubscriber | null,
+  connectionStatusValue: SoraDevtoolsState["soraContents"]["connectionStatus"],
+): boolean {
+  return soraValue === null || connectionStatusValue !== "connected";
+}
 
 // 宛先に選べる接続の選択肢を組み立てる
 //
@@ -38,16 +51,27 @@ export function SendDataChannelMessagingMessage() {
     dataChannelsValue.length > 0 ? dataChannelsValue[0].label : null;
   const currentLabel: string | null = selectedLabel.value ?? firstDataChannelLabel;
 
-  // 選択中の接続が一覧から消えたら選択からも外す
+  // 接続が切れて DataChannel の一覧が空になったら、選択中の label も捨てる
+  // 次の接続で label の構成が変わったときに、存在しない label が選択されたままになるのを防ぐ。
+  // re-offer では label の構成は変わらないため、空になった場合だけを扱えば十分
   useEffect(() => {
+    if (dataChannelsValue.length === 0) {
+      selectedLabel.value = null;
+    }
+  }, [dataChannelsValue.length, selectedLabel]);
+
+  // 選択中の接続が一覧から消えたら選択からも外す
+  // useEffect の依存配列に signal オブジェクトを置いても値の変化を検出できないため、
+  // signal を読む effect は購読が明示される useSignalEffect を使う
+  useSignalEffect(() => {
     const available = filterAvailableReceiverConnectionIds(
       selectedReceiverConnectionIds.value,
-      channelConnectionsValue,
+      channelConnections.value,
     );
     if (available.length !== selectedReceiverConnectionIds.value.length) {
       selectedReceiverConnectionIds.value = available;
     }
-  }, [channelConnectionsValue, selectedReceiverConnectionIds]);
+  });
 
   // offer の data_channels で receiver_connection_id_list を宣言したラベルだけが宛先指定に対応する
   const canSpecifyReceivers =
@@ -55,11 +79,14 @@ export function SendDataChannelMessagingMessage() {
     headerInfosValue.some(
       (headerInfo) => headerInfo.label === currentLabel && headerInfo.hasReceiverConnectionIdList,
     );
-  // 宛先指定のラベルで宛先が 1 件も選ばれていない場合は送信できない
-  // 送信しても sora-js-sdk が宛先 0 件として例外を投げるだけになるため、ボタンを押させない
-  const isSendDisabled =
-    dataChannelsValue.length === 0 ||
-    (canSpecifyReceivers && selectedReceiverConnectionIds.value.length === 0);
+  // 送信できるかどうか。ボタンの無効化と送信処理の両方でこれを使い、判定を二重に持たない
+  // 接続していない (接続中 / 切断中を含む) と送信先が無いため、押せるのに何も起きない状態にしない
+  const canSendMessage =
+    !isSendDisabledByConnection(soraValue, connectionStatusValue) &&
+    currentLabel !== null &&
+    // 宛先指定のラベルで宛先が 1 件も選ばれていない場合は送信できない
+    // 送信しても sora-js-sdk が宛先 0 件として例外を投げるだけになるため、ボタンを押させない
+    !(canSpecifyReceivers && selectedReceiverConnectionIds.value.length === 0);
 
   const toggleReceiver = (connectionId: string, checked: boolean): void => {
     if (checked) {
@@ -75,24 +102,16 @@ export function SendDataChannelMessagingMessage() {
   };
 
   const handleSendMessage = async (): Promise<void> => {
-    if (inputRef.current === null) {
-      return;
-    }
-    if (!soraValue || connectionStatusValue !== "connected") {
+    // ボタンの disabled と同じ判定を使う。判定がずれると「押せるのに何も起きない」状態になる
+    // canSendMessage が currentLabel の非 null を含むため、この時点で label は string
+    if (!canSendMessage || inputRef.current === null || soraValue === null) {
       return;
     }
     const label = currentLabel;
-    if (label === null) {
-      return;
-    }
-    // 宛先指定のラベルで宛先が 0 件なら送らない。 sora-js-sdk は例外を投げ、
-    // Sora は count が 0 の宛先ヘッダーを受けると送信者を切断するため、送る前に止める
-    if (canSpecifyReceivers && selectedReceiverConnectionIds.value.length === 0) {
-      return;
-    }
     const message = new TextEncoder().encode(inputRef.current.value);
     // 宛先指定のラベルでは sendMessage が例外になるため宣言の有無で呼び分ける。
-    // 例外を捨てると送信できなかったことが利用者に伝わらないので alert に載せる
+    // 例外は sora-js-sdk 由来なので「Sora error」として alert に載せる。
+    // 捨てると送信できなかったことが利用者に伝わらない
     try {
       if (canSpecifyReceivers) {
         await soraValue.sendMessageToReceivers(label, message, selectedReceiverConnectionIds.value);
@@ -100,7 +119,7 @@ export function SendDataChannelMessagingMessage() {
       }
       await soraValue.sendMessage(label, message);
     } catch (error) {
-      setAPIErrorAlertMessage(`failed to send message: label=${label}, ${getErrorMessage(error)}`);
+      setSoraErrorAlertMessage(`failed to send message: label=${label}, ${getErrorMessage(error)}`);
     }
   };
 
@@ -141,7 +160,7 @@ export function SendDataChannelMessagingMessage() {
           type="button"
           className="px-3 py-1.5 text-base bg-gray-600 text-white border border-gray-600 rounded-md hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
           onClick={handleSendMessage}
-          disabled={isSendDisabled}
+          disabled={!canSendMessage}
         >
           send
         </button>
@@ -153,8 +172,9 @@ export function SendDataChannelMessagingMessage() {
           </div>
           {channelConnectionsValue.length > 0 ? (
             /* 縦に積む。 connection_id は 26 バイトの長い文字列で、
-               横並びにすると 1 行あたりに収まる件数が少なく見比べにくい */
-            <div className="flex flex-col gap-y-1 mb-1">
+               横並びにすると 1 行あたりに収まる件数が少なく見比べにくい。
+               接続が多いときにフォームがペインを超えないよう、一覧の中だけでスクロールさせる */
+            <div className="flex flex-col gap-y-1 mb-1 max-h-[30vh] overflow-y-auto">
               {channelConnectionsValue.map((channelConnection) => (
                 <label
                   key={channelConnection.connectionId}

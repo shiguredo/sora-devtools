@@ -601,7 +601,7 @@ test("filterAvailableReceiverConnectionIds: 一覧に残っている接続だけ
   // 切断された接続は一覧から消えるため、選択状態からも外れること
   const result = filterAvailableReceiverConnectionIds(
     ["AAAA", "BBBB"],
-    [{ connectionId: "AAAA", clientId: "client1", bundleId: null }],
+    [{ connectionId: "AAAA", clientId: "client1" }],
   );
   assert.deepEqual(result, ["AAAA"]);
 });
@@ -609,10 +609,7 @@ test("filterAvailableReceiverConnectionIds: 一覧に残っている接続だけ
 test("filterAvailableReceiverConnectionIds: 選択が空なら空配列を返す", () => {
   // 宛先を選んでいなければ何も返さないこと
   assert.deepEqual(
-    filterAvailableReceiverConnectionIds(
-      [],
-      [{ connectionId: "AAAA", clientId: null, bundleId: null }],
-    ),
+    filterAvailableReceiverConnectionIds([], [{ connectionId: "AAAA", clientId: null }]),
     [],
   );
 });

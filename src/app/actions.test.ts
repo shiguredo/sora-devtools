@@ -1,4 +1,4 @@
-import { assert, test } from "vite-plus/test";
+import { afterEach, assert, test } from "vite-plus/test";
 
 import type { ConnectionPublisher } from "sora-js-sdk";
 
@@ -11,15 +11,29 @@ import {
 } from "./actions.ts";
 import {
   channelConnections,
+  dataChannelHeaderInfos,
   fakeContents,
   localMediaStream,
   noiseSuppressionProcessor,
   remoteClients,
   removeAllChannelConnections,
+  setChannelConnection,
+  setDataChannelHeaderInfos,
+  setSora,
+  setSoraConnectionId,
   sora,
   timelineMessages,
   virtualBackgroundProcessor,
 } from "./signals.ts";
+
+// 参加中接続の一覧と自身の connection_id をテストごとに初期化する
+//
+// assert が失敗するとテスト末尾の後始末が実行されず状態が次のテストに漏れるため、
+// afterEach で必ず初期化する
+afterEach(() => {
+  removeAllChannelConnections();
+  setSoraConnectionId(null);
+});
 
 test("isConnectionDestroyedNotify は connection.destroyed かつ connection_id が string のとき true を返す", () => {
   const message = {
@@ -155,88 +169,97 @@ test("handleTrackEvent は streams が空配列のとき event-on-track の time
   assert.equal(secondData.kind, "audio");
 });
 
-// 参加中接続の一覧のテストで使う共通の後始末
-// 一覧は signal に保持されるため、テストごとに空に戻す
-function resetChannelConnections(): void {
-  removeAllChannelConnections();
-}
-
-// 自身の接続として扱う connection_id を sora signal に設定する
+// 自身の接続として扱う connection_id を設定する
 //
-// 自身の判定は sora.value.connectionId との比較で行うため、テストでも同じ状態を作る
-function setSelfConnectionId(connectionId: string): void {
-  sora.value = { connectionId } as unknown as ConnectionPublisher;
+// 自身の判定は connection.created 時点の connection_id を保持する signals.connectionId との比較で
+// 行うため、テストでも同じ signal に値を入れる
+function setSelfConnectionId(selfConnectionId: string): void {
+  setSoraConnectionId(selfConnectionId);
 }
 
 test("updateChannelConnections は自身の接続時の data から既存参加者を一覧に積む", () => {
   // 自分が参加したときの通知には、すでに参加している接続の一覧が data に入る
   // recvonly で接続した相手もここに入るため、映像の受信有無に関わらず一覧に載ること
-  resetChannelConnections();
-  setSelfConnectionId("SELF");
+  // data の要素は Sora の出力例に合わせて bundle_id を含める。一覧の要素には bundle_id は持たない
+  setSelfConnectionId("SELF0000000000000000000000");
   const message = {
     type: "notify",
     event_type: "connection.created",
-    connection_id: "SELF",
+    connection_id: "SELF0000000000000000000000",
     client_id: "self",
     data: [
-      { connection_id: "AAAA", client_id: "client1", bundle_id: "AAAA" },
-      { connection_id: "BBBB", client_id: "client2" },
+      {
+        connection_id: "AAAA0000000000000000000000",
+        client_id: "client1",
+        bundle_id: "AAAA0000000000000000000000",
+      },
+      { connection_id: "BBBB0000000000000000000000", client_id: "client2" },
     ],
   } as unknown as SoraNotifyMessage;
 
   updateChannelConnections(message);
 
   assert.deepEqual(channelConnections.value, [
-    { connectionId: "AAAA", clientId: "client1", bundleId: "AAAA" },
-    { connectionId: "BBBB", clientId: "client2", bundleId: null },
+    { connectionId: "AAAA0000000000000000000000", clientId: "client1" },
+    { connectionId: "BBBB0000000000000000000000", clientId: "client2" },
   ]);
-  resetChannelConnections();
-  sora.value = null;
 });
 
 test("updateChannelConnections は自身を一覧に積まない", () => {
   // 自身は宛先にはできないため一覧に載せないこと
-  resetChannelConnections();
-  setSelfConnectionId("SELF");
+  setSelfConnectionId("SELF0000000000000000000000");
   const message = {
     type: "notify",
     event_type: "connection.created",
-    connection_id: "SELF",
+    connection_id: "SELF0000000000000000000000",
     client_id: "self",
   } as unknown as SoraNotifyMessage;
 
   updateChannelConnections(message);
 
   assert.deepEqual(channelConnections.value, []);
-  resetChannelConnections();
-  sora.value = null;
+});
+
+test("updateChannelConnections は sora が null でも自身を一覧に積まない", () => {
+  // sora-js-sdk は disconnect コールバックの前に sora 側の connectionId を null にする。
+  // 自身の判定を sora.value.connectionId に依存させると、その状況で自身を一覧に積んでしまうため、
+  // connection.created 時点で保持した connectionId で判定できることを確認する
+  assert.isNull(sora.value);
+  setSelfConnectionId("SELF0000000000000000000000");
+  const message = {
+    type: "notify",
+    event_type: "connection.created",
+    connection_id: "SELF0000000000000000000000",
+    client_id: "self",
+  } as unknown as SoraNotifyMessage;
+
+  updateChannelConnections(message);
+
+  assert.deepEqual(channelConnections.value, []);
 });
 
 test("updateChannelConnections は他接続の参加通知を一覧に積む", () => {
   // 後から参加した相手の connection.created でも一覧に入ること
-  resetChannelConnections();
   const message = {
     type: "notify",
     event_type: "connection.created",
-    connection_id: "CCCC",
+    connection_id: "CCCC0000000000000000000000",
     client_id: "client3",
   } as unknown as SoraNotifyMessage;
 
   updateChannelConnections(message);
 
   assert.deepEqual(channelConnections.value, [
-    { connectionId: "CCCC", clientId: "client3", bundleId: null },
+    { connectionId: "CCCC0000000000000000000000", clientId: "client3" },
   ]);
-  resetChannelConnections();
 });
 
 test("updateChannelConnections は同じ接続を二重に積まない", () => {
   // 同じ connection_id の通知が複数回来ても一覧の要素は増えないこと
-  resetChannelConnections();
   const message = {
     type: "notify",
     event_type: "connection.created",
-    connection_id: "CCCC",
+    connection_id: "CCCC0000000000000000000000",
     client_id: "client3",
   } as unknown as SoraNotifyMessage;
 
@@ -244,34 +267,30 @@ test("updateChannelConnections は同じ接続を二重に積まない", () => {
   updateChannelConnections(message);
 
   assert.equal(channelConnections.value.length, 1);
-  resetChannelConnections();
 });
 
 test("updateChannelConnections は connection.destroyed で一覧から削除する", () => {
   // 切断通知が来たら該当の接続を一覧から外すこと
-  resetChannelConnections();
   updateChannelConnections({
     type: "notify",
     event_type: "connection.created",
-    connection_id: "CCCC",
+    connection_id: "CCCC0000000000000000000000",
     client_id: "client3",
   } as unknown as SoraNotifyMessage);
 
   updateChannelConnections({
     type: "notify",
     event_type: "connection.destroyed",
-    connection_id: "CCCC",
+    connection_id: "CCCC0000000000000000000000",
     client_id: "client3",
   } as unknown as SoraNotifyMessage);
 
   assert.deepEqual(channelConnections.value, []);
-  resetChannelConnections();
 });
 
 test("updateChannelConnections は connection_id が無い通知を無視する", () => {
   // signaling_notify_connection_id = false の設定では connection_id が含まれないため、
   // 宛先を特定できない通知は一覧に積まないこと
-  resetChannelConnections();
   updateChannelConnections({
     type: "notify",
     event_type: "connection.created",
@@ -279,21 +298,36 @@ test("updateChannelConnections は connection_id が無い通知を無視する"
   } as unknown as SoraNotifyMessage);
 
   assert.deepEqual(channelConnections.value, []);
-  resetChannelConnections();
 });
 
-test("cleanupSoraMediaState は参加中接続の一覧を空にする", async () => {
-  // 切断時の掃除で一覧が残らないこと
-  resetChannelConnections();
-  updateChannelConnections({
-    type: "notify",
-    event_type: "connection.created",
-    connection_id: "CCCC",
-    client_id: "client3",
-  } as unknown as SoraNotifyMessage);
+test("setSora は新しい接続を設定するときも参加中接続の一覧と header の情報をクリアする", () => {
+  // 再接続で接続オブジェクトが変わるとき、前のセッションの宛先一覧が残ると
+  // 存在しない connection_id に送ってしまうため、 null だけでなく非 null でもクリアすること
+  setDataChannelHeaderInfos([{ label: "#devtools", hasReceiverConnectionIdList: true }]);
+  setChannelConnection({
+    connectionId: "AAAA0000000000000000000000",
+    clientId: "client1",
+  });
   assert.equal(channelConnections.value.length, 1);
+  assert.equal(dataChannelHeaderInfos.value.length, 1);
 
-  await cleanupSoraMediaState();
+  // 新しい接続オブジェクトを設定する
+  setSora({} as unknown as ConnectionPublisher);
 
   assert.deepEqual(channelConnections.value, []);
+  assert.deepEqual(dataChannelHeaderInfos.value, []);
+});
+
+test("setSora は null を設定するときも参加中接続の一覧と header の情報をクリアする", () => {
+  // 切断時に一覧と header の情報が残らないこと
+  setDataChannelHeaderInfos([{ label: "#devtools", hasReceiverConnectionIdList: true }]);
+  setChannelConnection({
+    connectionId: "AAAA0000000000000000000000",
+    clientId: "client1",
+  });
+
+  setSora(null);
+
+  assert.deepEqual(channelConnections.value, []);
+  assert.deepEqual(dataChannelHeaderInfos.value, []);
 });
