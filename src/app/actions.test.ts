@@ -16,7 +16,7 @@ import {
   localMediaStream,
   noiseSuppressionProcessor,
   remoteClients,
-  removeAllChannelConnections,
+  resetState,
   setChannelConnection,
   setDataChannelHeaderInfos,
   setSora,
@@ -26,13 +26,12 @@ import {
   virtualBackgroundProcessor,
 } from "./signals.ts";
 
-// 参加中接続の一覧と自身の connection_id をテストごとに初期化する
+// テストごとに signal を初期化する
 //
 // assert が失敗するとテスト末尾の後始末が実行されず状態が次のテストに漏れるため、
 // afterEach で必ず初期化する
 afterEach(() => {
-  removeAllChannelConnections();
-  setSoraConnectionId(null);
+  resetState();
 });
 
 test("isConnectionDestroyedNotify は connection.destroyed かつ connection_id が string のとき true を返す", () => {
@@ -206,24 +205,10 @@ test("updateChannelConnections は自身の接続時の data から既存参加�
 });
 
 test("updateChannelConnections は自身を一覧に積まない", () => {
-  // 自身は宛先にはできないため一覧に載せないこと
-  setSelfConnectionId("SELF0000000000000000000000");
-  const message = {
-    type: "notify",
-    event_type: "connection.created",
-    connection_id: "SELF0000000000000000000000",
-    client_id: "self",
-  } as unknown as SoraNotifyMessage;
-
-  updateChannelConnections(message);
-
-  assert.deepEqual(channelConnections.value, []);
-});
-
-test("updateChannelConnections は sora が null でも自身を一覧に積まない", () => {
-  // sora-js-sdk は disconnect コールバックの前に sora 側の connectionId を null にする。
-  // 自身の判定を sora.value.connectionId に依存させると、その状況で自身を一覧に積んでしまうため、
-  // connection.created 時点で保持した connectionId で判定できることを確認する
+  // 自身は宛先にはできないため一覧に載せないこと。
+  // sora-js-sdk は disconnect コールバックの前に sora 側の connectionId を null にするため、
+  // 自身の判定を sora.value.connectionId に依存させると sora が null の状況で自身を積んでしまう。
+  // connection.created 時点で保持した connectionId で判定できることを sora が null の状態で確認する
   assert.isNull(sora.value);
   setSelfConnectionId("SELF0000000000000000000000");
   const message = {
@@ -300,7 +285,7 @@ test("updateChannelConnections は connection_id が無い通知を無視する"
   assert.deepEqual(channelConnections.value, []);
 });
 
-test("setSora は新しい接続を設定するときも参加中接続の一覧と header の情報をクリアする", () => {
+test("setSora は新しい接続を設定するときも null を設定するときも一覧と header をクリアする", () => {
   // 再接続で接続オブジェクトが変わるとき、前のセッションの宛先一覧が残ると
   // 存在しない connection_id に送ってしまうため、 null だけでなく非 null でもクリアすること
   setDataChannelHeaderInfos([{ label: "#devtools", hasReceiverConnectionIdList: true }]);
@@ -311,14 +296,11 @@ test("setSora は新しい接続を設定するときも参加中接続の一覧
   assert.equal(channelConnections.value.length, 1);
   assert.equal(dataChannelHeaderInfos.value.length, 1);
 
-  // 新しい接続オブジェクトを設定する
   setSora({} as unknown as ConnectionPublisher);
 
   assert.deepEqual(channelConnections.value, []);
   assert.deepEqual(dataChannelHeaderInfos.value, []);
-});
 
-test("setSora は null を設定するときも参加中接続の一覧と header の情報をクリアする", () => {
   // 切断時に一覧と header の情報が残らないこと
   setDataChannelHeaderInfos([{ label: "#devtools", hasReceiverConnectionIdList: true }]);
   setChannelConnection({

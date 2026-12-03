@@ -123,7 +123,6 @@ export interface SoraDevtoolsState {
     prevStatsReport: RTCStats[];
     statsReport: RTCStats[];
     dataChannels: DataChannelConfiguration[];
-    channelConnections: ChannelConnection[];
     turnUrl: string | null;
   };
   ignoreDisconnectWebSocket: (typeof IGNORE_DISCONNECT_WEBSOCKET)[number];

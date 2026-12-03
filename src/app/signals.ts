@@ -534,9 +534,6 @@ export const removeChannelConnection = (connectionId: string): void => {
     (connection) => connection.connectionId !== connectionId,
   );
 };
-export const removeAllChannelConnections = (): void => {
-  channelConnections.value = [];
-};
 // offer の data_channels から取り出した label と header の組を丸ごと差し替える
 export const setDataChannelHeaderInfos = (headerInfos: DataChannelHeaderInfo[]): void => {
   dataChannelHeaderInfos.value = headerInfos;
@@ -960,6 +957,5 @@ export const soraContents = computed(() => ({
   prevStatsReport: prevStatsReport.value,
   statsReport: statsReport.value,
   dataChannels: soraDataChannels.value,
-  channelConnections: channelConnections.value,
   turnUrl: turnUrl.value,
 }));
