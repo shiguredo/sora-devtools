@@ -1,9 +1,8 @@
 # DataChannel メッセージングで宛先の connection_id を一覧から選んで送信できるようにする
 
 - Created: 2026-11-25
-- Completed: {YYYY-MM-DD}
+- Completed: 2026-12-03
 - Branch: feature/add-messaging-receiver-connection-list
-- Polished: {YYYY-MM-DD}
 - Reporter: @voluntas
 
 ## 目的
@@ -124,3 +123,11 @@ MESSAGING で確認した仕様を以下にまとめる。
   - 単体テスト: 一覧の更新 (自身の除外、二重登録の防止、切断による削除、 `connection_id` 欠落の無視)、 `setSora` によるクリア、 header の抽出、宛先選択の絞り込み
   - コンポーネントテスト: 送信ボタンの有効 / 無効、接続していない状態での無効化、接続切断時の label のリセット
   - e2e: Sora 実機で 3 接続を繋ぎ、選択した接続にだけ届くこと、宣言の無い label では宛先 UI が出ないことを確認する
+
+### 実装後の補足
+
+- `extractDataChannelHeaderInfos` と `filterAvailableReceiverConnectionIds` は `src/utils.ts` ではなく `src/dataChannelMessaging.ts` に置いた。メッセージング専用の判定で汎用のユーティリティではないため
+- 宛先の一覧は `connection.created` の `data` と通知本体の両方から積む。 自身の判定は `connection.created` 時点で保持した `signals.connectionId` を使う。 sora-js-sdk が disconnect コールバックの前に `sora.value.connectionId` を null にするため
+- 送信可否の判定は `canSendMessage` 1 か所にまとめ、送信ボタンの無効化と送信処理の両方で同じ判定を使う
+- 宛先として選択した接続が一覧から消えた場合は `useSignalEffect` で選択から外す
+- `sora-js-sdk` の `2026.2.0-canary.2` に `sendMessageToReceivers` が含まれていることを確認した
