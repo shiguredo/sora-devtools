@@ -13,13 +13,19 @@
 
 ## 依存ライブラリ
 
+### `@shiguredo/ake`
+
+- バージョンは `2026.1.0-canary.3` に固定して指定すること
+- Sessions の永続化に利用する。追記専用であり、行の更新・削除は行わないこと
+- sessions / connections の状態変化はイベント行の追記で表し、読み取り時に DuckDB-Wasm のビューで最新状態を再構築すること
+- セッションの削除は tombstone イベント、全履歴の削除は `sora-devtools-sessions` ディレクトリの削除で行うこと
+- SharedWorker と Wasm を含むため、Sessions 無効ビルドでは動的 import ごとデッドコード除去されるようにすること
+- 追記専用のため stats / メッセージの物理削除は行わない。容量が問題になった場合は圧縮・期間制限を別途検討すること
+
 ### `@duckdb/duckdb-wasm`
 
-- バージョンは `1.32.0` に固定すること
-- `1.33.1-dev34.0` 以降は `opfs://` への書き込みがメモリ上だけで終わり、再 open でテーブルが消える
-- npm `next` の `1.33.1-dev110.0` でも e2e の再 open で `sessions` が消える
-- 原因は duckdb/duckdb-wasm#2192。修正が npm の `latest` に入り e2e が通るまで更新しないこと
-- `pnpm-workspace.yaml` の `overrides` でも `1.32.0` を強制している。`package.json` だけ上げても lock は変わらない
+- Sessions の解析（Ake が保存した Parquet ファイルのクエリ）にのみ利用すること
+- OPFS 上のデータベースは開かないこと
 
 ## デバッグについて
 
