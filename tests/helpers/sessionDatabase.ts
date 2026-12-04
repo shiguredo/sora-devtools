@@ -28,13 +28,15 @@ export async function awaitSessionDatabaseReady(page: Page): Promise<void> {
   await page.evaluate(async (moduleUrl) => {
     const loaded: unknown = await import(/* @vite-ignore */ moduleUrl);
     const mod = loaded as {
+      createSessionDatabase: () => Promise<void>;
       whenReady: () => Promise<void>;
     };
+    await mod.createSessionDatabase();
     await mod.whenReady();
   }, SESSION_DATABASE_MODULE_URL);
 }
 
-// アプリ側シングルトンを close する（再 open 前の排他解除）
+// アプリ側シングルトンを close する（未確定の行をコミットしてストアを閉じる）
 export async function closeAppSessionDatabase(page: Page): Promise<void> {
   await page.evaluate(async (moduleUrl) => {
     const loaded: unknown = await import(/* @vite-ignore */ moduleUrl);
@@ -45,20 +47,7 @@ export async function closeAppSessionDatabase(page: Page): Promise<void> {
   }, SESSION_DATABASE_MODULE_URL);
 }
 
-// E2E の list / wait で close したあと、アプリ側シングルトンを再度開く
-export async function reopenAppSessionDatabase(page: Page): Promise<void> {
-  await page.evaluate(async (moduleUrl) => {
-    const loaded: unknown = await import(/* @vite-ignore */ moduleUrl);
-    const mod = loaded as {
-      createSessionDatabase: () => Promise<void>;
-      whenReady: () => Promise<void>;
-    };
-    await mod.createSessionDatabase();
-    await mod.whenReady();
-  }, SESSION_DATABASE_MODULE_URL);
-}
-
-// OPFS 上のセッション DB ファイルを削除する（close 後に呼ぶ）
+// Ake のストアディレクトリと旧 DuckDB のファイルを削除する（close 後に呼ぶ）
 export async function deleteSessionDatabaseFiles(page: Page): Promise<void> {
   await page.evaluate(async (moduleUrl) => {
     const loaded: unknown = await import(/* @vite-ignore */ moduleUrl);
@@ -69,7 +58,7 @@ export async function deleteSessionDatabaseFiles(page: Page): Promise<void> {
   }, SESSION_DATABASE_MODULE_URL);
 }
 
-// アプリ側 close → OPFS ファイル削除。既存 E2E の teardown からも利用する
+// アプリ側 close → ストア削除。既存 E2E の teardown からも利用する
 export async function cleanupSessionDatabase(page: Page): Promise<void> {
   // Vite の /src/* を解決できるよう、アプリオリジンへ遷移してから操作する
   const currentUrl = page.url();
@@ -80,25 +69,27 @@ export async function cleanupSessionDatabase(page: Page): Promise<void> {
   await deleteSessionDatabaseFiles(page);
 }
 
-// アプリ DB を一時 close して SQL を実行し、必ずアプリ側を reopen する
-// （close したままにすると遅延 disconnect の ended_at 更新が no-op になる）
+// アプリ側のストアとは別のクライアントで SQL を実行する
+// Ake は複数のクライアントから同じストアを読めるため、アプリ側を close する必要はない
 async function querySessionDatabase<T>(page: Page, sql: string): Promise<T[]> {
-  await closeAppSessionDatabase(page);
-  try {
-    const rows = await page.evaluate(
-      async ({ moduleUrl, query }) => {
-        const loaded: unknown = await import(/* @vite-ignore */ moduleUrl);
-        const mod = loaded as {
-          querySessionDatabaseForE2e: (sql: string) => Promise<Array<Record<string, unknown>>>;
-        };
-        return mod.querySessionDatabaseForE2e(query);
-      },
-      { moduleUrl: SESSION_DATABASE_MODULE_URL, query: sql },
-    );
-    return rows as T[];
-  } finally {
-    await reopenAppSessionDatabase(page);
-  }
+  const rows = await page.evaluate(
+    async ({ moduleUrl, query }) => {
+      const loaded: unknown = await import(/* @vite-ignore */ moduleUrl);
+      const mod = loaded as {
+        querySessionDatabaseForE2e: (sql: string) => Promise<Array<Record<string, unknown>>>;
+      };
+      return mod.querySessionDatabaseForE2e(query);
+    },
+    { moduleUrl: SESSION_DATABASE_MODULE_URL, query: sql },
+  );
+  // DuckDB の BIGINT は bigint で返る。ID は 53 bit 以内なので number に揃える
+  return rows.map((row) => {
+    const normalized: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(row)) {
+      normalized[key] = typeof value === "bigint" ? Number(value) : value;
+    }
+    return normalized as T;
+  });
 }
 
 // sessions 全行を取得する
@@ -165,7 +156,7 @@ export async function listWebrtcStatsRows(page: Page): Promise<WebrtcStatsRow[]>
   );
 }
 
-// 切断後の flush 反映を待つ（DuckDB 上の件数）
+// 切断後の flush 反映を待つ（Ake に追記された件数）
 export async function waitForWebrtcStats(
   page: Page,
   options: {

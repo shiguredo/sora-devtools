@@ -1,0 +1,399 @@
+// @shiguredo/ake によるセッション永続化のストア管理
+//
+// Ake は追記専用のストレージエンジンであり、行の更新・削除は行わない。
+// sessions / connections の状態変化はイベント行の追記で表し、読み取り時に DuckDB の
+// ビューで最新状態を再構築する。削除は tombstone イベント、全履歴の削除は
+// OPFS 上のストアディレクトリの削除で行う。
+
+import { Store } from "@shiguredo/ake";
+import type { DroppedRows, Schema, Table } from "@shiguredo/ake";
+
+// OPFS 上に作るストアディレクトリの名前
+const SESSION_DIRECTORY = "sora-devtools-sessions";
+
+// アプリ本体と E2E 用クライアントで共有するストア設定
+// 同じディレクトリを開く場合、Ake は一部の設定が一致していることを要求する
+const SESSION_STORE_OPTIONS = {
+  directory: SESSION_DIRECTORY,
+  compression: "zstd",
+} as const;
+
+// アプリのストアを開いているタブを調整するためのロック
+// 履歴削除は、ほかのタブがストアを開いていないことをこのロックで確認してから行う
+const STORE_OPEN_LOCK = "sora-devtools-sessions:open";
+// 排他ロックの取得を待つ時間と再試行の間隔
+const STORE_OPEN_LOCK_TIMEOUT_MS = 1000;
+const STORE_OPEN_LOCK_RETRY_MS = 20;
+
+// ロックを取得できない環境向けの、何もしない解放関数
+const NOOP_RELEASE = (): void => {};
+
+// sessions テーブルのイベント行
+//
+// kind は "started" / "identified" / "ended" / "deleted" のいずれかである。
+// 更新は行の置き換えではなく、version を増やしたイベント行の追記で表す。
+export const SESSION_EVENTS_SCHEMA = {
+  session_db_id: "int64",
+  version: "int64",
+  recorded_at_ms: "float64",
+  kind: "string",
+  deleted: "boolean",
+  channel_id: "string?",
+  role: "string?",
+  session_id: "string?",
+  connection_id: "string?",
+  started_at_ms: "float64?",
+  ended_at_ms: "float64?",
+  metadata_json: "string?",
+} as const satisfies Schema;
+
+// connections テーブルのイベント行
+//
+// kind は "started" / "ended" のいずれかである。
+export const CONNECTION_EVENTS_SCHEMA = {
+  connection_db_id: "int64",
+  session_db_id: "int64",
+  version: "int64",
+  recorded_at_ms: "float64",
+  kind: "string",
+  session_id: "string?",
+  connection_id: "string?",
+  sora_client_id: "string?",
+  channel_id: "string?",
+  signaling_url: "string?",
+  started_at_ms: "float64?",
+  ended_at_ms: "float64?",
+} as const satisfies Schema;
+
+// WebRTC stats の行。stats は追記のみで更新しない
+export const WEBRTC_STATS_SCHEMA = {
+  id: "int64",
+  session_db_id: "int64",
+  session_id: "string?",
+  connection_id: "string?",
+  channel_id: "string",
+  timestamp_ms: "float64",
+  stats_type: "string",
+  stats_id: "string",
+  kind: "string?",
+  ssrc: "int64?",
+  track_identifier: "string?",
+  transport_id: "string?",
+  codec_id: "string?",
+  mid: "string?",
+  remote_id: "string?",
+  packets_received: "int64?",
+  packets_lost: "int64?",
+  packets_sent: "int64?",
+  bytes_received: "int64?",
+  bytes_sent: "int64?",
+  header_bytes_sent: "int64?",
+  retransmitted_packets_sent: "int64?",
+  retransmitted_bytes_sent: "int64?",
+  total_packet_send_delay: "float64?",
+  nack_count: "int64?",
+  frame_width: "int32?",
+  frame_height: "int32?",
+  frames_per_second: "float64?",
+  frames_received: "int64?",
+  round_trip_time: "float64?",
+  total_round_trip_time: "float64?",
+  available_outgoing_bitrate: "float64?",
+  available_incoming_bitrate: "float64?",
+  local_candidate_id: "string?",
+  remote_candidate_id: "string?",
+  candidate_pair_state: "string?",
+  nominated: "boolean?",
+  selected_candidate_pair_id: "string?",
+  raw_json: "string",
+} as const satisfies Schema;
+
+// timeline メッセージの行
+export const TIMELINE_MESSAGES_SCHEMA = {
+  id: "int64",
+  session_db_id: "int64",
+  connection_id: "string?",
+  timestamp_ms: "float64",
+  type: "string?",
+  log_type: "string?",
+  payload_json: "string",
+} as const satisfies Schema;
+
+// notify メッセージの行
+export const NOTIFY_MESSAGES_SCHEMA = {
+  id: "int64",
+  session_db_id: "int64",
+  connection_id: "string?",
+  timestamp_ms: "float64",
+  event_type: "string?",
+  transport_type: "string?",
+  payload_json: "string",
+} as const satisfies Schema;
+
+// signaling メッセージの行
+export const SIGNALING_MESSAGES_SCHEMA = {
+  id: "int64",
+  session_db_id: "int64",
+  connection_id: "string?",
+  timestamp_ms: "float64",
+  type: "string?",
+  transport_type: "string?",
+  payload_json: "string",
+} as const satisfies Schema;
+
+// log メッセージの行
+export const LOG_MESSAGES_SCHEMA = {
+  id: "int64",
+  session_db_id: "int64",
+  connection_id: "string?",
+  timestamp_ms: "float64",
+  title: "string?",
+  payload_json: "string",
+} as const satisfies Schema;
+
+// push メッセージの行
+export const PUSH_MESSAGES_SCHEMA = {
+  id: "int64",
+  session_db_id: "int64",
+  connection_id: "string?",
+  timestamp_ms: "float64",
+  transport_type: "string?",
+  payload_json: "string",
+} as const satisfies Schema;
+
+// アプリが扱う生テーブルの名前
+export type SessionTableName =
+  | "session_events"
+  | "connection_events"
+  | "webrtc_stats"
+  | "timeline_messages"
+  | "notify_messages"
+  | "signaling_messages"
+  | "log_messages"
+  | "push_messages";
+
+// Ake の Store から取得するテーブルの束
+export interface SessionTables {
+  readonly sessionEvents: Table<typeof SESSION_EVENTS_SCHEMA>;
+  readonly connectionEvents: Table<typeof CONNECTION_EVENTS_SCHEMA>;
+  readonly webrtcStats: Table<typeof WEBRTC_STATS_SCHEMA>;
+  readonly timelineMessages: Table<typeof TIMELINE_MESSAGES_SCHEMA>;
+  readonly notifyMessages: Table<typeof NOTIFY_MESSAGES_SCHEMA>;
+  readonly signalingMessages: Table<typeof SIGNALING_MESSAGES_SCHEMA>;
+  readonly logMessages: Table<typeof LOG_MESSAGES_SCHEMA>;
+  readonly pushMessages: Table<typeof PUSH_MESSAGES_SCHEMA>;
+}
+
+// アプリ本体のストア。未初期化時は null
+let sessionStore: Store | null = null;
+let sessionTables: SessionTables | null = null;
+// ストアを開いている間保持する共有ロックの解放関数
+let releaseStoreOpenLock: (() => void) | null = null;
+
+// Web Locks API が使えるかどうか
+function hasWebLocks(): boolean {
+  return (
+    typeof navigator !== "undefined" &&
+    "locks" in navigator &&
+    typeof navigator.locks.request === "function"
+  );
+}
+
+// ストアを開いている間保持する共有ロックを取得する
+async function holdStoreOpenLock(): Promise<() => void> {
+  if (!hasWebLocks()) {
+    return NOOP_RELEASE;
+  }
+  return new Promise<() => void>((resolve, reject) => {
+    const request = navigator.locks.request(STORE_OPEN_LOCK, { mode: "shared" }, async () => {
+      const held = Promise.withResolvers<boolean>();
+      resolve(() => {
+        held.resolve(true);
+      });
+      await held.promise;
+    });
+    void (async () => {
+      try {
+        await request;
+      } catch (error) {
+        reject(error instanceof Error ? error : new Error(String(error)));
+      }
+    })();
+  });
+}
+
+// 排他ロックを 1 回だけ試す。取得できなければ null
+async function tryAcquireStoreOpenLockOnce(): Promise<(() => void) | null> {
+  if (!hasWebLocks()) {
+    return NOOP_RELEASE;
+  }
+  return new Promise<(() => void) | null>((resolve) => {
+    const request = navigator.locks.request(
+      STORE_OPEN_LOCK,
+      { mode: "exclusive", ifAvailable: true },
+      async (lock) => {
+        if (lock === null) {
+          resolve(null);
+          return;
+        }
+        const held = Promise.withResolvers<boolean>();
+        resolve(() => {
+          held.resolve(true);
+        });
+        await held.promise;
+      },
+    );
+    void (async () => {
+      try {
+        await request;
+      } catch {
+        resolve(null);
+      }
+    })();
+  });
+}
+
+// ほかのタブがストアを開いていないことを確認するための排他ロックを取得する
+// 取得できなかった場合は null を返す
+export async function tryAcquireExclusiveStoreOpenLock(): Promise<(() => void) | null> {
+  if (!hasWebLocks()) {
+    return NOOP_RELEASE;
+  }
+  const deadline = Date.now() + STORE_OPEN_LOCK_TIMEOUT_MS;
+  for (;;) {
+    const release = await tryAcquireStoreOpenLockOnce();
+    if (release !== null) {
+      return release;
+    }
+    if (Date.now() >= deadline) {
+      return null;
+    }
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, STORE_OPEN_LOCK_RETRY_MS);
+    });
+  }
+}
+
+// ストアが開いているかどうか
+export function isSessionStoreOpen(): boolean {
+  return sessionStore !== null;
+}
+
+// 開いているストアを返す。未初期化時は null
+export function getSessionStore(): Store | null {
+  return sessionStore;
+}
+
+// テーブルの束を返す。未初期化時は例外を投げる
+export function getSessionTables(): SessionTables {
+  if (sessionTables === null) {
+    throw new Error("Session store is not open");
+  }
+  return sessionTables;
+}
+
+// ストアを開き、テーブルを定義する
+// onDropped は Ake がワーカー側で行を捨てたときに呼ばれる
+export async function openSessionStore(onDropped: (dropped: DroppedRows) => void): Promise<void> {
+  if (sessionStore !== null) {
+    return;
+  }
+  // 履歴削除と競合しないよう、ストアを開く前に共有ロックを取得する
+  const releaseOpenLock = await holdStoreOpenLock();
+  let opened: Store;
+  try {
+    opened = await Store.open(SESSION_STORE_OPTIONS);
+  } catch (error) {
+    releaseOpenLock();
+    throw error;
+  }
+  try {
+    opened.onDropped = onDropped;
+    sessionTables = {
+      sessionEvents: opened.table("session_events", SESSION_EVENTS_SCHEMA),
+      connectionEvents: opened.table("connection_events", CONNECTION_EVENTS_SCHEMA),
+      webrtcStats: opened.table("webrtc_stats", WEBRTC_STATS_SCHEMA),
+      timelineMessages: opened.table("timeline_messages", TIMELINE_MESSAGES_SCHEMA),
+      notifyMessages: opened.table("notify_messages", NOTIFY_MESSAGES_SCHEMA),
+      signalingMessages: opened.table("signaling_messages", SIGNALING_MESSAGES_SCHEMA),
+      logMessages: opened.table("log_messages", LOG_MESSAGES_SCHEMA),
+      pushMessages: opened.table("push_messages", PUSH_MESSAGES_SCHEMA),
+    };
+    sessionStore = opened;
+    // テーブル作成の依頼がワーカーに届いて処理されるまで待つ
+    const snapshot = await opened.snapshot();
+    await snapshot.close();
+    releaseStoreOpenLock = releaseOpenLock;
+  } catch (error) {
+    sessionStore = null;
+    sessionTables = null;
+    try {
+      await opened.close();
+    } catch {
+      // 開くこと自体に失敗しているため、close の失敗は無視する
+    } finally {
+      releaseOpenLock();
+    }
+    throw error;
+  }
+}
+
+// E2E 用に、アプリ本体とは別のクライアントとして同じストアを開く
+// アプリ側のストアが開いていれば、Ake のエンジンを共有する
+export async function openTemporarySessionStore(): Promise<Store> {
+  return Store.open({
+    ...SESSION_STORE_OPTIONS,
+    persist: false,
+  });
+}
+
+// 未確定の行をコミットする
+export async function commitSessionStore(): Promise<void> {
+  if (sessionStore === null) {
+    return;
+  }
+  await sessionStore.commit();
+}
+
+// 未確定の行をコミットしてストアを閉じる
+export async function closeSessionStore(): Promise<void> {
+  const opened = sessionStore;
+  sessionStore = null;
+  sessionTables = null;
+  if (opened === null) {
+    releaseStoreOpenLock?.();
+    releaseStoreOpenLock = null;
+    return;
+  }
+  try {
+    await opened.commit();
+  } finally {
+    try {
+      await opened.close();
+    } finally {
+      releaseStoreOpenLock?.();
+      releaseStoreOpenLock = null;
+    }
+  }
+}
+
+// OPFS 上のストアディレクトリをまるごと削除する
+// Ake にファイル削除の API はないため、ストアを閉じてから削除する
+export async function removeSessionStoreDirectory(): Promise<void> {
+  if (
+    typeof navigator === "undefined" ||
+    !("storage" in navigator) ||
+    typeof navigator.storage.getDirectory !== "function"
+  ) {
+    return;
+  }
+  const root = await navigator.storage.getDirectory();
+  try {
+    await root.removeEntry(SESSION_DIRECTORY, { recursive: true });
+  } catch (error) {
+    // まだ何も保存していない場合は、削除するディレクトリがない
+    if (!(error instanceof DOMException && error.name === "NotFoundError")) {
+      throw error;
+    }
+  }
+}

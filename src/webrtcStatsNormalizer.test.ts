@@ -1,11 +1,7 @@
 import { assert, test } from "vite-plus/test";
 
 import fixtureStats from "./__fixtures__/webrtc-stats-sample.json";
-import {
-  buildRawJson,
-  normalizeWebrtcStats,
-  selectIdsToDeleteForSampling,
-} from "./webrtcStatsNormalizer.ts";
+import { buildRawJson, normalizeWebrtcStats } from "./webrtcStatsNormalizer.ts";
 
 function requireRow(
   rows: ReturnType<typeof normalizeWebrtcStats>,
@@ -100,17 +96,4 @@ test("buildRawJson は正規化カラムキーを除外する", () => {
     customField: "keep",
   });
   assert.deepEqual(raw, { customField: "keep" });
-});
-
-// サンプリング: 新しい 10000 を残し、古い側は 10 件に 1 件
-test("selectIdsToDeleteForSampling は古い側を 10 件に 1 件残す", () => {
-  const rows = [];
-  for (let index = 0; index < 20_000; index += 1) {
-    rows.push({ id: index + 1, timestamp_ms: index });
-  }
-  const toDelete = selectIdsToDeleteForSampling(rows, 10_000);
-  // 古い 10000 件のうち index%10!==0 が削除 → 9000 件削除
-  assert.equal(toDelete.length, 9000);
-  assert.ok(!toDelete.includes(1));
-  assert.ok(toDelete.includes(2));
 });

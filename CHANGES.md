@@ -15,7 +15,7 @@
   - @voluntas
 - [CHANGE] /sessions の削除確認 UI をレイアウトを動かさないオーバーレイにやり直す
   - @voluntas
-- [ADD] timeline / notify / signaling / log / push を DuckDB-Wasm + OPFS に永続化し /sessions 詳細で確認できるようにする
+- [ADD] timeline / notify / signaling / log / push を Ake で永続化し /sessions 詳細で確認できるようにする
   - @voluntas
 - [ADD] /sessions にセッション行の削除と履歴削除（OPFS 再作成）を追加する
   - @voluntas
@@ -27,9 +27,10 @@
   - @voluntas
 - [UPDATE] Sessions の生データ表示をストリーム選択 + 差分メトリクスに試行変更する
   - @voluntas
-- [ADD] WebRTC stats を DuckDB-Wasm + OPFS に永続化する
+- [ADD] WebRTC stats を Ake で永続化する
   - @voluntas
-- [ADD] DuckDB-Wasm + OPFS でセッション・接続メタデータを永続化する
+- [ADD] Ake でセッション・接続メタデータを永続化する
+  - DuckDB-Wasm は Ake が保存した Parquet の解析にのみ使う
   - @voluntas
 - [ADD] preact-iso を導入して /sessions ページへのルーティング基盤を追加する
   - @voluntas
@@ -46,7 +47,7 @@
 - [UPDATE] Preact を 11.1.0 に更新する
   - `@preact/signals` を 2.11.4 に更新する
   - @voluntas
-- [FIX] DuckDB 初期化完了前の接続でセッションが永続化されない競合を修正する
+- [FIX] 永続化ストアの初期化完了前の接続でセッションが永続化されない競合を修正する
   - @voluntas
 - [FIX] LocalVideo に映像トラックの無効化ワークアラウンドを適用しないようにする
   - Windows Chrome で NVIDIA を利用した H.265 の映像送信が止まるケースがある問題についての対応

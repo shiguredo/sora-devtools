@@ -15,7 +15,7 @@ import {
 } from "./helpers/sessionDatabase.ts";
 import { DevtoolsPage } from "./pages/DevtoolsPage.ts";
 
-// OPFS 上の DB ファイルはオリジン共有のため、永続化テスト同士の並列実行を禁止する
+// OPFS 上の Ake ストアはオリジン共有のため、永続化テスト同士の並列実行を禁止する
 test.describe.configure({ mode: "serial" });
 
 test.describe("session database persistence", () => {
@@ -58,7 +58,7 @@ test.describe("session database persistence", () => {
     await page.waitForTimeout(1000);
     await devtools.disconnect();
 
-    // close が書き込みキューを待ってから読むため、ended_at 反映をポーリングする
+    // 切断時の fire-and-forget な書き込みが反映されるまでポーリングする
     const { session: latestSession, connection: latestConnection } = await waitForEndedAt(page, {
       connectionId,
     });

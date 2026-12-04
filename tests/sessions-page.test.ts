@@ -144,7 +144,7 @@ test.describe("sessions page UI", () => {
     const stats = await listWebrtcStatsRows(page);
     expect(stats.filter((row) => row.session_db_id === first.sessionDbId)).toHaveLength(0);
 
-    // helpers が close/reopen したあと DOM を再取得する
+    // 一覧を開き直して DOM を再取得する
     await page.goto(`${BASE_URL}/sessions`);
     await page.getByTestId("session-list").waitFor({ timeout: 10_000 });
     await expect(page.getByTestId(`session-row-${second.sessionDbId}`)).toBeVisible({

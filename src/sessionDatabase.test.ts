@@ -5,7 +5,6 @@ import {
   maskLogDescription,
   maskSensitiveMetadata,
   normalizeNullableString,
-  selectMessageIdsToDelete,
 } from "./sessionDatabase.ts";
 import type {
   LogMessage,
@@ -243,23 +242,4 @@ test("buildMaskedMessagePayload は log の description が parse できない�
     title: "info",
     description: "plain text",
   });
-});
-
-// selectMessageIdsToDelete: totalCount が limit 以下なら削除対象は無い
-test("selectMessageIdsToDelete は totalCount が limit 以下のとき空配列を返す", () => {
-  assert.deepEqual(selectMessageIdsToDelete([1, 2, 3], 3, 1000), []);
-});
-
-test("selectMessageIdsToDelete は totalCount が limit と等しいとき空配列を返す", () => {
-  assert.deepEqual(selectMessageIdsToDelete([1, 2, 3], 3, 3), []);
-});
-
-// totalCount が limit を超えた分だけ、古い側（配列先頭）から id を返す
-test("selectMessageIdsToDelete は超過分だけ古い側の id を返す", () => {
-  assert.deepEqual(selectMessageIdsToDelete([10, 11, 12, 13, 14], 5, 3), [10, 11]);
-});
-
-// 超過が 1 件のときは最も古い 1 件のみを返す
-test("selectMessageIdsToDelete は超過が 1 件のとき最古の 1 件のみを返す", () => {
-  assert.deepEqual(selectMessageIdsToDelete([10, 11, 12], 3, 2), [10]);
 });

@@ -95,7 +95,7 @@ function clearDisconnectPersistence(): void {
   disconnectPersistence = null;
 }
 
-// signal 更新と DuckDB 書き込みを対で行う。sessionDbId が null なら signal のみ。
+// signal 更新と永続化を対で行う。sessionDbId が null なら signal のみ。
 function persistTimelineMessage(
   sessionDbId: number | null,
   connectionId: string | null,
@@ -215,7 +215,7 @@ function connectionIdFromPersistence(
   return persistence.persistedConnectionId ?? persistence.observedConnectionId;
 }
 
-// stats バッファを fire-and-forget で flush する（DuckDB への書き込み）
+// stats バッファを fire-and-forget で flush する（Ake への書き込み）
 function persistStatsFlush(sessionDbId: number | null | undefined): void {
   if (sessionDbId === null || sessionDbId === undefined) {
     return;

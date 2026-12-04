@@ -271,30 +271,3 @@ export function normalizeWebrtcStats(
   }
   return result;
 }
-
-// 容量サンプリング: timestamp_ms 昇順の古い側から 10 件に 1 件残す対象 id を返す
-export function selectIdsToDeleteForSampling(
-  rows: Array<{ id: number; timestamp_ms: number }>,
-  keepNewestCount: number,
-): number[] {
-  if (rows.length <= keepNewestCount) {
-    return [];
-  }
-  const sorted = [...rows].toSorted((left, right) => {
-    if (left.timestamp_ms !== right.timestamp_ms) {
-      return left.timestamp_ms - right.timestamp_ms;
-    }
-    return left.id - right.id;
-  });
-  const oldCount = sorted.length - keepNewestCount;
-  const oldRows = sorted.slice(0, oldCount);
-  const toDelete: number[] = [];
-  for (let index = 0; index < oldRows.length; index += 1) {
-    // 10 件ごとに 1 件残す（index % 10 === 0 を残す）
-    if (index % 10 === 0) {
-      continue;
-    }
-    toDelete.push(oldRows[index].id);
-  }
-  return toDelete;
-}

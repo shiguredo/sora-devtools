@@ -77,7 +77,7 @@ test.describe("session debug message persistence", () => {
     await page.getByTestId("session-messages-tab-signaling").click();
     await expect(page.getByTestId("session-messages-list")).toBeVisible({ timeout: 10_000 });
 
-    // deleteSession 後は 5 メッセージテーブルいずれも 0 件
+    // deleteSession 後は削除済みセッションとして 5 メッセージテーブルいずれも読み取り対象から外れる
     await callDeleteSession(page, session.id);
     expect(await countMessageRows(page, "timeline_messages", session.id)).toBe(0);
     expect(await countMessageRows(page, "notify_messages", session.id)).toBe(0);

@@ -47,9 +47,8 @@ peerDependencyRules:
     - vitest
 
 # @duckdb/duckdb-wasm は 1.32.0 に固定する
-# 1.33.1-dev34.0 以降は OPFS 永続化が壊れる (duckdb/duckdb-wasm#2192)
-# npm next の 1.33.1-dev110.0 でも再 open で sessions が消える
-# 修正が npm latest に入り e2e が通るまで更新しないこと
+# Sessions の解析用途で利用する。バージョンによる挙動変化を避けるため、
+# package.json と overrides の両方で固定している
 overrides:
   "@duckdb/duckdb-wasm": "1.32.0"
   vite@*: "catalog:"

@@ -1,11 +1,11 @@
-// Sessions 機能（DuckDB-Wasm + OPFS 永続化）のビルド時切り替えラッパー
+// Sessions 機能（Ake + OPFS 永続化）のビルド時切り替えラッパー
 //
 // 無効ビルドでは各 API が no-op となり、既存の接続・デバッグ機能はそのまま動作する。
 // ガードには constants の SESSIONS_ENABLED ではなくビルド時定数 __SESSIONS_ENABLED__ を
 // 直接使う。クロスモジュールの定数経由だとバンドラのデッドコード除去が効かず、
 // 動的 import の対象が chunk として出力されてしまうため。
 // ここの import("@/sessionDatabase") がデッドコードになれば、
-// DuckDB-Wasm / Apache Arrow / uPlot の chunk は無効ビルドに含まれない。
+// Ake / DuckDB-Wasm / Apache Arrow / uPlot の chunk は無効ビルドに含まれない。
 //
 // 動的 import が失敗した場合（デプロイ後のキャッシュ切れによる旧 chunk の 404 等）は
 // 各 API が no-op にフォールバックする。永続化が失敗しても接続自体は継続する、
