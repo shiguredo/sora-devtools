@@ -187,8 +187,23 @@ export interface SessionTables {
 // アプリ本体のストア。未初期化時は null
 let sessionStore: Store | null = null;
 let sessionTables: SessionTables | null = null;
-// ストアを開いている間保持する共有ロックの解放関数
-let releaseStoreOpenLock: (() => void) | null = null;
+
+// ストアを開いている間保持する共有ロック
+interface StoreOpenLockHandle {
+  // ロックの解放を要求する
+  readonly release: () => void;
+  // ロックが実際に解放されるまで解決しない Promise
+  readonly released: Promise<unknown>;
+}
+
+// ロックを取得できない環境向けの、何もしないハンドル
+const NOOP_STORE_OPEN_LOCK: StoreOpenLockHandle = {
+  release: NOOP_RELEASE,
+  released: Promise.resolve(),
+};
+
+// ストアを開いている間保持している共有ロック
+let storeOpenLock: StoreOpenLockHandle | null = null;
 
 // Web Locks API が使えるかどうか
 function hasWebLocks(): boolean {
@@ -200,15 +215,19 @@ function hasWebLocks(): boolean {
 }
 
 // ストアを開いている間保持する共有ロックを取得する
-async function holdStoreOpenLock(): Promise<() => void> {
+async function holdStoreOpenLock(): Promise<StoreOpenLockHandle> {
   if (!hasWebLocks()) {
-    return NOOP_RELEASE;
+    return NOOP_STORE_OPEN_LOCK;
   }
-  return new Promise<() => void>((resolve, reject) => {
+  return new Promise<StoreOpenLockHandle>((resolve, reject) => {
+    const released = Promise.withResolvers<boolean>();
     const request = navigator.locks.request(STORE_OPEN_LOCK, { mode: "shared" }, async () => {
       const held = Promise.withResolvers<boolean>();
-      resolve(() => {
-        held.resolve(true);
+      resolve({
+        release: () => {
+          held.resolve(true);
+        },
+        released: released.promise,
       });
       await held.promise;
     });
@@ -217,6 +236,8 @@ async function holdStoreOpenLock(): Promise<() => void> {
         await request;
       } catch (error) {
         reject(error instanceof Error ? error : new Error(String(error)));
+      } finally {
+        released.resolve(true);
       }
     })();
   });
@@ -299,12 +320,13 @@ export async function openSessionStore(onDropped: (dropped: DroppedRows) => void
     return;
   }
   // 履歴削除と競合しないよう、ストアを開く前に共有ロックを取得する
-  const releaseOpenLock = await holdStoreOpenLock();
+  const openLock = await holdStoreOpenLock();
   let opened: Store;
   try {
     opened = await Store.open(SESSION_STORE_OPTIONS);
   } catch (error) {
-    releaseOpenLock();
+    openLock.release();
+    await openLock.released;
     throw error;
   }
   try {
@@ -323,7 +345,7 @@ export async function openSessionStore(onDropped: (dropped: DroppedRows) => void
     // テーブル作成の依頼がワーカーに届いて処理されるまで待つ
     const snapshot = await opened.snapshot();
     await snapshot.close();
-    releaseStoreOpenLock = releaseOpenLock;
+    storeOpenLock = openLock;
   } catch (error) {
     sessionStore = null;
     sessionTables = null;
@@ -332,7 +354,8 @@ export async function openSessionStore(onDropped: (dropped: DroppedRows) => void
     } catch {
       // 開くこと自体に失敗しているため、close の失敗は無視する
     } finally {
-      releaseOpenLock();
+      openLock.release();
+      await openLock.released;
     }
     throw error;
   }
@@ -360,9 +383,13 @@ export async function closeSessionStore(): Promise<void> {
   const opened = sessionStore;
   sessionStore = null;
   sessionTables = null;
+  const openLock = storeOpenLock;
+  storeOpenLock = null;
   if (opened === null) {
-    releaseStoreOpenLock?.();
-    releaseStoreOpenLock = null;
+    if (openLock !== null) {
+      openLock.release();
+      await openLock.released;
+    }
     return;
   }
   try {
@@ -371,8 +398,10 @@ export async function closeSessionStore(): Promise<void> {
     try {
       await opened.close();
     } finally {
-      releaseStoreOpenLock?.();
-      releaseStoreOpenLock = null;
+      if (openLock !== null) {
+        openLock.release();
+        await openLock.released;
+      }
     }
   }
 }

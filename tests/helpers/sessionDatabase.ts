@@ -65,8 +65,25 @@ export async function cleanupSessionDatabase(page: Page): Promise<void> {
   if (!currentUrl.startsWith("http://localhost:3333")) {
     await page.goto("http://localhost:3333/devtools/");
   }
-  await closeAppSessionDatabase(page);
-  await deleteSessionDatabaseFiles(page);
+  // アプリ側の動的 import による初期化が close 後に走る競合を避けるため、
+  // 先に初期化を完了させてから close する
+  await awaitSessionDatabaseReady(page);
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    await closeAppSessionDatabase(page);
+    await page.waitForTimeout(50);
+    const available = await page.evaluate(async (moduleUrl) => {
+      const loaded: unknown = await import(/* @vite-ignore */ moduleUrl);
+      const mod = loaded as {
+        isSessionDatabaseAvailable: () => boolean;
+      };
+      return mod.isSessionDatabaseAvailable();
+    }, SESSION_DATABASE_MODULE_URL);
+    if (!available) {
+      await deleteSessionDatabaseFiles(page);
+      return;
+    }
+  }
+  throw new Error("Failed to close session store for cleanup");
 }
 
 // アプリ側のストアとは別のクライアントで SQL を実行する
