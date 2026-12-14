@@ -218,14 +218,6 @@ export interface PushMessagePageResult {
   totalCount: number;
 }
 
-// 旧 DuckDB 実装が OPFS に作っていたデータベースファイルの名前
-// Ake へ移行しても不要になるため、履歴削除時にあわせて削除する
-const LEGACY_DB_FILE_NAMES = [
-  "sora-devtools-sessions.db",
-  "sora-devtools-sessions.db.wal",
-  "sora-devtools-sessions.db.tmp",
-];
-
 // 同一原因の永続化失敗 alert を連打しないための簡易デバウンス
 const ALERT_DEBOUNCE_MS = 5000;
 
@@ -465,21 +457,6 @@ function isOpfsSupported(): boolean {
     "storage" in navigator &&
     typeof navigator.storage.getDirectory === "function"
   );
-}
-
-// 旧 DuckDB 実装の OPFS ファイルを削除する
-async function deleteLegacySessionDatabaseFiles(): Promise<void> {
-  if (!isOpfsSupported()) {
-    return;
-  }
-  const root = await navigator.storage.getDirectory();
-  for (const name of LEGACY_DB_FILE_NAMES) {
-    try {
-      await root.removeEntry(name, { recursive: true });
-    } catch {
-      // 存在しない場合は無視する
-    }
-  }
 }
 
 // Ake がワーカー側で行を捨てたときに通知する
@@ -1402,7 +1379,7 @@ export async function querySessionDatabaseForE2e(
   });
 }
 
-// E2E ヘルパーから Ake のストアと旧 DuckDB ファイルを削除するために export する
+// E2E ヘルパーから Ake のストアを削除するために export する
 export async function deleteSessionDatabaseFiles(): Promise<void> {
   if (isSessionStoreOpen()) {
     throw new Error("Cannot delete session database files while the session store is open");
@@ -1413,7 +1390,6 @@ export async function deleteSessionDatabaseFiles(): Promise<void> {
   }
   try {
     await removeSessionStoreDirectory();
-    await deleteLegacySessionDatabaseFiles();
   } finally {
     releaseExclusiveLock();
   }
@@ -1464,7 +1440,6 @@ export async function resetSessionDatabase(): Promise<void> {
     }
     try {
       await removeSessionStoreDirectory();
-      await deleteLegacySessionDatabaseFiles();
     } finally {
       releaseExclusiveLock();
     }

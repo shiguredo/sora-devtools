@@ -47,7 +47,7 @@ export async function closeAppSessionDatabase(page: Page): Promise<void> {
   }, SESSION_DATABASE_MODULE_URL);
 }
 
-// Ake のストアディレクトリと旧 DuckDB のファイルを削除する（close 後に呼ぶ）
+// Ake のストアを削除する（close 後に呼ぶ）
 export async function deleteSessionDatabaseFiles(page: Page): Promise<void> {
   await page.evaluate(async (moduleUrl) => {
     const loaded: unknown = await import(/* @vite-ignore */ moduleUrl);
