@@ -30,10 +30,21 @@ test("buildSessionViewsSql はセグメントがあるテーブルに read_parqu
   assert.ok(sessionEventsView !== undefined);
   assert.ok(sessionEventsView.includes("read_parquet(['segment-a.parquet']"));
   assert.ok(sessionEventsView.includes("union_by_name = true"));
+  // Ake が追加する _ake_partition_start_ms を取り込まないよう、宣言したカラムだけを読む
+  assert.ok(
+    sessionEventsView.includes(
+      'SELECT "session_db_id", "version", "recorded_at_ms", "kind", "deleted"',
+    ),
+  );
+  assert.ok(!sessionEventsView.includes("_ake_partition_start_ms"));
+  assert.ok(!sessionEventsView.includes("SELECT *"));
 
   const statsView = statements.find((statement) => statement.includes('VIEW "webrtc_stats_raw"'));
   assert.ok(statsView !== undefined);
   assert.ok(statsView.includes("read_parquet(['segment-b.parquet', 'segment-c.parquet']"));
+  assert.ok(statsView.includes('SELECT "id", "session_db_id", "session_id"'));
+  assert.ok(!statsView.includes("_ake_partition_start_ms"));
+  assert.ok(!statsView.includes("SELECT *"));
 });
 
 // ファイル名のシングルクォートは SQL の文字列リテラルとしてエスケープする

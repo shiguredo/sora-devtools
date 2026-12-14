@@ -489,6 +489,14 @@ function handleDroppedRows(dropped: DroppedRows): void {
   notifyPersistenceError(message);
 }
 
+// Ake の自動コミットが失敗したときに通知する
+// 失敗したデータは Ake が次の周期で再試行する
+function handleCommitError(error: Error): void {
+  const message = `Failed to commit session store: ${error.message}`;
+  console.warn(message);
+  notifyPersistenceError(message);
+}
+
 // メッセージの追記後に、一定時間まとめてコミットする
 // 追記のたびにコミットするとセグメントが増えすぎるため、遅延させて 1 回にまとめる
 function scheduleMessageCommit(): void {
@@ -521,7 +529,7 @@ async function initializeSessionStore(): Promise<void> {
     return;
   }
   try {
-    await openSessionStore(handleDroppedRows);
+    await openSessionStore(handleDroppedRows, handleCommitError);
   } catch (firstError) {
     const firstMessage = firstError instanceof Error ? firstError.message : String(firstError);
     console.warn(`Failed to open session store; recreating it: ${firstMessage}`);
@@ -536,7 +544,7 @@ async function initializeSessionStore(): Promise<void> {
     } finally {
       releaseRecreateLock();
     }
-    await openSessionStore(handleDroppedRows);
+    await openSessionStore(handleDroppedRows, handleCommitError);
   }
 }
 

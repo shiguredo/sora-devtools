@@ -1,9 +1,10 @@
 // @shiguredo/ake によるセッション永続化のストア管理
 //
-// Ake は追記専用のストレージエンジンであり、行の更新・削除は行わない。
+// Ake は OPFS に Parquet、IndexedDB に Iceberg のカタログを保存する。
+// アプリは追記専用として扱い、行の更新・削除は行わない。
 // sessions / connections の状態変化はイベント行の追記で表し、読み取り時に DuckDB の
 // ビューで最新状態を再構築する。削除は tombstone イベント、全履歴の削除は
-// OPFS 上のストアディレクトリの削除で行う。
+// Store.destroy() による OPFS ディレクトリと IndexedDB カタログの削除で行う。
 
 import { Store } from "@shiguredo/ake";
 import type { DroppedRows, Schema, Table } from "@shiguredo/ake";
@@ -12,10 +13,9 @@ import type { DroppedRows, Schema, Table } from "@shiguredo/ake";
 const SESSION_DIRECTORY = "sora-devtools-sessions";
 
 // アプリ本体と E2E 用クライアントで共有するストア設定
-// 同じディレクトリを開く場合、Ake は一部の設定が一致していることを要求する
+// 同じディレクトリを開く場合、Ake はリテンションなどの設定が一致していることを要求する
 const SESSION_STORE_OPTIONS = {
   directory: SESSION_DIRECTORY,
-  compression: "zstd",
 } as const;
 
 // アプリのストアを開いているタブを調整するためのロック
@@ -315,7 +315,11 @@ export function getSessionTables(): SessionTables {
 
 // ストアを開き、テーブルを定義する
 // onDropped は Ake がワーカー側で行を捨てたときに呼ばれる
-export async function openSessionStore(onDropped: (dropped: DroppedRows) => void): Promise<void> {
+// onCommitError は Ake の自動コミットが失敗したときに呼ばれる
+export async function openSessionStore(
+  onDropped: (dropped: DroppedRows) => void,
+  onCommitError: (error: Error) => void,
+): Promise<void> {
   if (sessionStore !== null) {
     return;
   }
@@ -331,20 +335,9 @@ export async function openSessionStore(onDropped: (dropped: DroppedRows) => void
   }
   try {
     opened.onDropped = onDropped;
-    sessionTables = {
-      sessionEvents: opened.table("session_events", SESSION_EVENTS_SCHEMA),
-      connectionEvents: opened.table("connection_events", CONNECTION_EVENTS_SCHEMA),
-      webrtcStats: opened.table("webrtc_stats", WEBRTC_STATS_SCHEMA),
-      timelineMessages: opened.table("timeline_messages", TIMELINE_MESSAGES_SCHEMA),
-      notifyMessages: opened.table("notify_messages", NOTIFY_MESSAGES_SCHEMA),
-      signalingMessages: opened.table("signaling_messages", SIGNALING_MESSAGES_SCHEMA),
-      logMessages: opened.table("log_messages", LOG_MESSAGES_SCHEMA),
-      pushMessages: opened.table("push_messages", PUSH_MESSAGES_SCHEMA),
-    };
+    opened.onCommitError = onCommitError;
+    sessionTables = await registerSessionTables(opened);
     sessionStore = opened;
-    // テーブル作成の依頼がワーカーに届いて処理されるまで待つ
-    const snapshot = await opened.snapshot();
-    await snapshot.close();
     storeOpenLock = openLock;
   } catch (error) {
     sessionStore = null;
@@ -361,13 +354,33 @@ export async function openSessionStore(onDropped: (dropped: DroppedRows) => void
   }
 }
 
+// アプリが使うテーブルをすべて登録する
+// table() は登録が終わるまで解決しないため、1 つずつ順に待つ
+async function registerSessionTables(store: Store): Promise<SessionTables> {
+  const sessionEvents = await store.table("session_events", SESSION_EVENTS_SCHEMA);
+  const connectionEvents = await store.table("connection_events", CONNECTION_EVENTS_SCHEMA);
+  const webrtcStats = await store.table("webrtc_stats", WEBRTC_STATS_SCHEMA);
+  const timelineMessages = await store.table("timeline_messages", TIMELINE_MESSAGES_SCHEMA);
+  const notifyMessages = await store.table("notify_messages", NOTIFY_MESSAGES_SCHEMA);
+  const signalingMessages = await store.table("signaling_messages", SIGNALING_MESSAGES_SCHEMA);
+  const logMessages = await store.table("log_messages", LOG_MESSAGES_SCHEMA);
+  const pushMessages = await store.table("push_messages", PUSH_MESSAGES_SCHEMA);
+  return {
+    sessionEvents,
+    connectionEvents,
+    webrtcStats,
+    timelineMessages,
+    notifyMessages,
+    signalingMessages,
+    logMessages,
+    pushMessages,
+  };
+}
+
 // E2E 用に、アプリ本体とは別のクライアントとして同じストアを開く
 // アプリ側のストアが開いていれば、Ake のエンジンを共有する
 export async function openTemporarySessionStore(): Promise<Store> {
-  return Store.open({
-    ...SESSION_STORE_OPTIONS,
-    persist: false,
-  });
+  return Store.open(SESSION_STORE_OPTIONS);
 }
 
 // 未確定の行をコミットする
@@ -406,8 +419,8 @@ export async function closeSessionStore(): Promise<void> {
   }
 }
 
-// OPFS 上のストアディレクトリをまるごと削除する
-// Ake にファイル削除の API はないため、ストアを閉じてから削除する
+// OPFS のストアディレクトリと IndexedDB のカタログを削除する
+// ストアを閉じてから呼ぶこと
 export async function removeSessionStoreDirectory(): Promise<void> {
   if (
     typeof navigator === "undefined" ||
@@ -416,13 +429,5 @@ export async function removeSessionStoreDirectory(): Promise<void> {
   ) {
     return;
   }
-  const root = await navigator.storage.getDirectory();
-  try {
-    await root.removeEntry(SESSION_DIRECTORY, { recursive: true });
-  } catch (error) {
-    // まだ何も保存していない場合は、削除するディレクトリがない
-    if (!(error instanceof DOMException && error.name === "NotFoundError")) {
-      throw error;
-    }
-  }
+  await Store.destroy(SESSION_DIRECTORY);
 }

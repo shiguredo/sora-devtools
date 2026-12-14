@@ -222,7 +222,12 @@ function buildRawViewSql(
 ): string {
   const source = registeredNames.map((name) => quoteString(name)).join(", ");
   // スキーマはセグメントごとに決まるため、カラム名で突き合わせて読む
-  return `CREATE OR REPLACE VIEW ${quoteIdentifier(definition.rawView)} AS SELECT * FROM read_parquet([${source}], union_by_name = true)`;
+  // Ake はユーザーのカラムの後ろに `_ake_partition_start_ms` を追加するため、
+  // 宣言したカラムだけを明示して読む
+  const columns = Object.keys(definition.schema)
+    .map((name) => quoteIdentifier(name))
+    .join(", ");
+  return `CREATE OR REPLACE VIEW ${quoteIdentifier(definition.rawView)} AS SELECT ${columns} FROM read_parquet([${source}], union_by_name = true)`;
 }
 
 // 生テーブルごとの、DuckDB に登録済みの Parquet ファイル名
