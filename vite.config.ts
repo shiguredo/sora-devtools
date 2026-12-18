@@ -1026,7 +1026,7 @@ const baseConfig = defineConfig({
     ignorePatterns: ["dist/**", "node_modules/**", ".pnpmfile.cjs"],
   },
   fmt: {
-    ignorePatterns: ["dist/**"],
+    ignorePatterns: ["dist/**", "issues/**"],
   },
 });
 
