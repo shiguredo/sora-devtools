@@ -36,9 +36,9 @@ Sora サーバーを必要とする e2e テストのシナリオを拡充し、 
 - `tests/pages/DevtoolsPage.ts` への Sora 依存 e2e 用メソッドの追加 ( #0037 で導入済みの Page Object をさらに拡張する。 #0038 が追加する UI テスト用メソッドとは別のメソッドを追加する。既存の `DebugType` 型、 `ConnectionParams` の `debug?: boolean` / `debugType?: DebugType`、 `navigate` の URL 組み立ては変更しない)
 - `tests/e2e-error-handling.test.ts` / `tests/e2e-reconnect.test.ts` / `tests/e2e-debug-pane.test.ts` の新規作成 ( #0038 の `ui-*` prefix とは別系統で Sora 依存テストを `e2e-*` prefix で揃える)
 - `src/components/ui/Toast.tsx` への `dataTestId?: string` optional props 追加 ( Toast 本体の `<div>` に `data-testid={dataTestId}` を出力する。 `Toast` は `src/components/AlertMessages.tsx` でしか使われていない (`grep -rn 'import.*Toast' src/` で確認済み) ため import 経路への影響なし。 wrapper `<div>` を追加すると Toast 全体クリックで onClose する UX の挙動範囲が変わるため、 wrap ではなく Toast 本体に属性を出力する案を採用する)
-- `src/components/AlertMessages.tsx` の `Alert` 関数で `<Toast dataTestId={\`alert-message-${props.type}\`}>...</Toast>` を渡す (`props.type` は `"info"` または `"error"`)。同関数の `ToastHeader` 内 `<strong>` に `data-testid="alert-message-title"` を追加する
+- `src/components/AlertMessages.tsx` の `Alert` 関数で `` <Toast dataTestId={`alert-message-${props.type}`}>...</Toast> `` を渡す (`props.type` は `"info"` または `"error"`)。同関数の `ToastHeader` 内 `<strong>` に `data-testid="alert-message-title"` を追加する
 - `src/components/DebugPane/Message.tsx` のルート要素 ( `<div className="border ..." data-title={title}>` ) に `data-testid="debug-pane-message"` を追加する ( 既存の `data-title` 属性は維持する。 Timeline / Signaling / Notify を含む大多数のタブのエントリは `Message.tsx` を使うため 1 箇所修正で対象タブに適用される。他テストで `getByTestId("debug-pane-message")` を直接使う場合は必ず `getByTestId("debug-pane-tabpanel-...")` 配下で scoping する規約とする)
-- `src/components/ui/Tabs.tsx` の `<div role="tabpanel">` に `data-testid={\`${dataTestIdPrefix}-tabpanel-${eventKey}\`}` を追加する (`Tabs` は現状 DebugPane のみで使われているため `debug-pane-` prefix を付ける。他コンポーネントで Tabs を使う場合に testid を出さないため、 `dataTestIdPrefix?: string` optional props を追加し、未指定時は `data-testid` を出力しない設計とする)
+- `src/components/ui/Tabs.tsx` の `<div role="tabpanel">` に `` data-testid={`${dataTestIdPrefix}-tabpanel-${eventKey}`} `` を追加する (`Tabs` は現状 DebugPane のみで使われているため `debug-pane-` prefix を付ける。他コンポーネントで Tabs を使う場合に testid を出さないため、 `dataTestIdPrefix?: string` optional props を追加し、未指定時は `data-testid` を出力しない設計とする)
 - `src/components/DebugPane/index.tsx` の `<Tabs>` に `dataTestIdPrefix="debug-pane"` を渡す
 
 上記の `src/` 配下の変更とテストファイル新規追加はすべて同一ブランチ・同一コミットでまとめる。
@@ -176,7 +176,7 @@ export class DevtoolsPage {
    - `channelId` は `` `${env.channelIdPrefix}e2e-error-handling` `` とする
    - `role: "recvonly"`, `signalingUrlCandidates: ["wss://127.0.0.1:65535/signaling"]`, `accessToken: env.accessToken` で `navigate` し、意図的に接続失敗を発生させる ( 65535 は Chromium の kRestrictedPorts に含まれないため `ERR_UNSAFE_PORT` を回避でき、 localhost なので DNS 解決も不要で失敗判定が短時間で完了する)
    - `connect` を呼び、次の検証を `test.step` でラップして実行する:
-     - `test.step("エラー Toast が表示される")`: `waitForErrorAlert(3000)` でエラー Toast を待機し、直後に `getErrorAlertTitles()` の戻り値の各要素を `.trim()` した結果に `"Sora error"` が含まれることを確認する ( `src/app/signals.ts` の `setSoraErrorAlertMessage` の title 固定値、 `src/app/actions.ts` の `connectSora` の catch ブロックで `signals.setSoraErrorAlertMessage(\`failed to connect Sora: ${error.message}\`)` が呼ばれる)。 Toast は autohide delay=5000 ms で消滅するため、待機後すぐに取得する
+     - `test.step("エラー Toast が表示される")`: `waitForErrorAlert(3000)` でエラー Toast を待機し、直後に `getErrorAlertTitles()` の戻り値の各要素を `.trim()` した結果に `"Sora error"` が含まれることを確認する ( `src/app/signals.ts` の `setSoraErrorAlertMessage` の title 固定値、 `src/app/actions.ts` の `connectSora` の catch ブロックで `` signals.setSoraErrorAlertMessage(`failed to connect Sora: ${error.message}`) `` が呼ばれる)。 Toast は autohide delay=5000 ms で消滅するため、待機後すぐに取得する
      - `test.step("Connect ボタンが復帰する")`: `await expect.poll(() => devtools.isConnectButtonEnabled(), { timeout: 3000 }).toBe(true)` で Connect ボタンが enabled に戻ることを確認する。 `signals.setSoraConnectionStatus("disconnected")` は `setSoraErrorAlertMessage` の後で非同期の cleanup を挟んで設定されるため、即値ではなく `expect.poll` で待つ
    - エラー本文 (Toast の body) は OS / ブラウザ / SDK 内部メッセージで変動するため検証しない
 2. `tests/e2e-reconnect.test.ts` (手動 connect → disconnect → connect サイクル): **1 test**
@@ -203,9 +203,9 @@ export class DevtoolsPage {
 
 - 修正: `tests/pages/DevtoolsPage.ts` (本 issue 用メソッドの追加。既存の `DebugType` 型、 `ConnectionParams` の `debug?: boolean` / `debugType?: DebugType`、 `navigate` の URL 組み立ては変更しない)
 - 修正: `src/components/ui/Toast.tsx` (`ToastProps` に `dataTestId?: string` を追加し、 Toast 本体の `<div>` に `data-testid={dataTestId}` を出力する。 `dataTestId` 未指定時は属性を出力しない)
-- 修正: `src/components/AlertMessages.tsx` (`Alert` 関数の `<Toast>` に `dataTestId={\`alert-message-${props.type}\`}` を渡し、 `ToastHeader` 内 `<strong>` に `data-testid="alert-message-title"` を追加)
+- 修正: `src/components/AlertMessages.tsx` (`Alert` 関数の `<Toast>` に `` dataTestId={`alert-message-${props.type}`} `` を渡し、 `ToastHeader` 内 `<strong>` に `data-testid="alert-message-title"` を追加)
 - 修正: `src/components/DebugPane/Message.tsx` (ルート要素に `data-testid="debug-pane-message"` を追加)
-- 修正: `src/components/ui/Tabs.tsx` (`TabsProps` に `dataTestIdPrefix?: string` を追加し、 `<div role="tabpanel">` に `data-testid={\`${dataTestIdPrefix}-tabpanel-${eventKey}\`}` を出力する。 `dataTestIdPrefix` 未指定時は属性を出力しない)
+- 修正: `src/components/ui/Tabs.tsx` (`TabsProps` に `dataTestIdPrefix?: string` を追加し、 `<div role="tabpanel">` に `` data-testid={`${dataTestIdPrefix}-tabpanel-${eventKey}`} `` を出力する。 `dataTestIdPrefix` 未指定時は属性を出力しない)
 - 修正: `src/components/DebugPane/index.tsx` (`<Tabs activeKey={...}>` に `dataTestIdPrefix="debug-pane"` を渡す)
 - 新規追加: `tests/e2e-error-handling.test.ts` / `tests/e2e-reconnect.test.ts` / `tests/e2e-debug-pane.test.ts`
 - `CHANGES.md` の `## develop` 配下の `### misc` サブセクション内で、種別順 (CHANGE → ADD → UPDATE → FIX) を守って #0038 が追加する `[ADD] Sora サーバーに依存しない Playwright UI テストを 5 系統追加する` の直後、 `[UPDATE] package を更新する` の前に `[ADD] Sora サーバーを必要とする e2e テスト (エラーハンドリング / 再接続 / デバッグペイン表示) を 3 系統追加する` と次行の `  - @voluntas` を追記する ( #0038 が先行マージされる前提。 `shiguredo-changelog` スキル参照)
@@ -217,9 +217,9 @@ export class DevtoolsPage {
 - `tests/pages/DevtoolsPage.ts` の追加メソッドが上記 API 仕様に従って実装され、各メソッドに日本語コメントが付与されている
 - 既存の `DebugType` 型、 `ConnectionParams` の `debug?: boolean` / `debugType?: DebugType`、 `navigate` の `debug` / `debugType` URL 組み立てを変更していない
 - `src/components/ui/Toast.tsx` の `ToastProps` に `dataTestId?: string` が追加され、 `<div data-testid={dataTestId}>` が出力される (未指定時は属性を出力しない)
-- `src/components/AlertMessages.tsx` の `Alert` 関数で `<Toast dataTestId={\`alert-message-${props.type}\`}>` が指定され、 `ToastHeader` 内 `<strong>` に `data-testid="alert-message-title"` が出力される
+- `src/components/AlertMessages.tsx` の `Alert` 関数で `` <Toast dataTestId={`alert-message-${props.type}`}> `` が指定され、 `ToastHeader` 内 `<strong>` に `data-testid="alert-message-title"` が出力される
 - `src/components/DebugPane/Message.tsx` のルート要素に `data-testid="debug-pane-message"` が出力される
-- `src/components/ui/Tabs.tsx` の `TabsProps` に `dataTestIdPrefix?: string` が追加され、 `<div role="tabpanel" data-testid={\`${dataTestIdPrefix}-tabpanel-${eventKey}\`}>` が出力される (未指定時は属性を出力しない)
+- `src/components/ui/Tabs.tsx` の `TabsProps` に `dataTestIdPrefix?: string` が追加され、 `` <div role="tabpanel" data-testid={`${dataTestIdPrefix}-tabpanel-${eventKey}`}> `` が出力される (未指定時は属性を出力しない)
 - `src/components/DebugPane/index.tsx` の `<Tabs>` に `dataTestIdPrefix="debug-pane"` が指定されている
 - 新規追加コードで non-null assertion ( `!` ) や `as` キャストを使わない
 - `tests/` 配下から `src/` 配下への import を行っていない

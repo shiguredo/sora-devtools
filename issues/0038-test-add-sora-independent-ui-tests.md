@@ -204,17 +204,17 @@ export class DevtoolsPage {
      10. `"ui-role-visibility: sendrecv で simulcast options が表示"`: `navigateForUi({ role: "sendrecv", simulcast: "true" })` で遷移し、`select[name="simulcastRequestRid"]` と `select[name="simulcastRid"]` が表示
    - 対応表 (表示条件の実装箇所):
 
-     | テスト対象 UI 要素 | 表示条件 (実装箇所のシンボル) |
-     | --- | --- |
-     | `audioCodecType` / `videoCodecType` の `<select>` | `RowGetUserMediaConstraints` の `showCodecForms` (`role !== "recvonly"`) |
-     | `#getUserMedia` ラジオと `Media options` の `CollapseLink` | `DevtoolsPane` の `role.value !== "recvonly"` 判定 |
-     | `RequestMediaButton` / `DisposeMediaButton` | `RowDevices` の `role.value !== "recvonly"` 判定 |
-     | `MicDeviceForm` / `CameraDeviceForm` / `AudioTrackForm` / `VideoTrackForm` | `RowMediaDevices` の `role.value !== "recvonly"` 判定 |
-     | `AudioOutputForm` | `RowDevices` の `role.value !== "sendonly"` 判定 |
-     | `ForceStereoOutputForm` | `RowAdvancedSignalingOptions` の `showReceiverParams` (`role !== "sendonly"`) と `Collapse` 内の描画 |
-     | `RemoteVideos` | `DevtoolsPane` の `role.value === "recvonly" \|\| role.value === "sendrecv"` 判定 |
-     | `AudioInputForm` / `VideoInputForm` | `RowDevices` の `role.value !== "recvonly" && mediaType.value === "getUserMedia"` 判定 |
-     | `RowSimulcastOptions` | `RowSimulcastOptions` の `simulcast.value !== "true" \|\| role.value === "sendonly"` 判定 |
+     | テスト対象 UI 要素                                                         | 表示条件 (実装箇所のシンボル)                                                                        |
+     | -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+     | `audioCodecType` / `videoCodecType` の `<select>`                          | `RowGetUserMediaConstraints` の `showCodecForms` (`role !== "recvonly"`)                             |
+     | `#getUserMedia` ラジオと `Media options` の `CollapseLink`                 | `DevtoolsPane` の `role.value !== "recvonly"` 判定                                                   |
+     | `RequestMediaButton` / `DisposeMediaButton`                                | `RowDevices` の `role.value !== "recvonly"` 判定                                                     |
+     | `MicDeviceForm` / `CameraDeviceForm` / `AudioTrackForm` / `VideoTrackForm` | `RowMediaDevices` の `role.value !== "recvonly"` 判定                                                |
+     | `AudioOutputForm`                                                          | `RowDevices` の `role.value !== "sendonly"` 判定                                                     |
+     | `ForceStereoOutputForm`                                                    | `RowAdvancedSignalingOptions` の `showReceiverParams` (`role !== "sendonly"`) と `Collapse` 内の描画 |
+     | `RemoteVideos`                                                             | `DevtoolsPane` の `role.value === "recvonly" \|\| role.value === "sendrecv"` 判定                    |
+     | `AudioInputForm` / `VideoInputForm`                                        | `RowDevices` の `role.value !== "recvonly" && mediaType.value === "getUserMedia"` 判定               |
+     | `RowSimulcastOptions`                                                      | `RowSimulcastOptions` の `simulcast.value !== "true" \|\| role.value === "sendonly"` 判定            |
 
    - `AudioBitRateForm` / `VideoBitRateForm` は `<select>` ではなく `<FormInput type="text"> + <Dropdown>` 構成のため、`<select name="audioCodecType">` / `<select name="videoCodecType">` のみを対象とする
    - `AudioForm` / `VideoForm` 自体は role に関係なく常時表示される (`RowGetUserMediaConstraints` は常時描画され、内部の `<AudioForm />` / `<VideoForm />` は `showCodecForms` 判定の外側にある) ため非表示テストの対象外
