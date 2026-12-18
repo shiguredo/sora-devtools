@@ -1,20 +1,15 @@
-# 0056-bug-fix-media-type-form-synthetic-event
+# 0056-refactor-media-type-form-synthetic-event
 
 - Priority: Medium
 - Created: 2026-06-09
 - Completed: {YYYY-MM-DD}
 - Model: Opus 4.7
-- Branch: feature/fix-media-type-form-synthetic-event
-- Polished: 2026-06-16
+- Branch: feature/refactor-media-type-form-synthetic-event
+- Polished: 2026-12-18
 
 ## カテゴリ・命名の補足
 
-本 issue の実作業は「内部実装の置き換え + 型 narrowing 移行」で挙動不変のリファクタリングであり、 `shiguredo-git` 規約に照らすと bug-fix カテゴリと branch prefix `feature/fix-` の選択は実態と矛盾している。マージ前にユーザー判断で以下のリネーム作業を行うのが望ましい (リネームの是非はユーザーが決める)。リネームを採用する場合は次の 4 ステップを必ず実施する:
-
-1. `git mv issues/0056-bug-fix-media-type-form-synthetic-event.md issues/0056-refactor-media-type-form-synthetic-event.md` (履歴は引き継がれる)
-2. リネーム後の issue ファイル冒頭 H1 を `# 0056-refactor-media-type-form-synthetic-event` に書き換える
-3. リネーム後の issue ファイルの `Branch:` 行を `feature/refactor-media-type-form-synthetic-event` に書き換える
-4. 関連 issue (0053 / 0054 / その他) からの `[[0056-bug-fix-media-type-form-synthetic-event]]` 参照リンクを `[[0056-refactor-media-type-form-synthetic-event]]` に書き換える ( `grep -rln 'bug-fix-media-type-form-synthetic-event' issues/` で対象を特定する)
+本 issue の実作業は「内部実装の置き換え + 型 narrowing 移行」で挙動不変のリファクタリングであり、 `shiguredo-git` 規約に照らしてカテゴリは `refactor`、branch prefix は `feature/refactor-` が実態に合う。ファイル名・H1・`Branch:` は既に `refactor` に統一済みで、関連 issue からの参照リンクも `[[0056-refactor-media-type-form-synthetic-event]]` に更新済み。
 
 ## 目的
 
@@ -29,7 +24,7 @@
 - 現状クロスブラウザで動作するため即時クラッシュではない（High ではない）。
 - 「`FormCheck` (`src/components/ui/FormCheck.tsx`) の `<input>` に `value` 属性が伝搬されない」という別件（`FormCheck` の API 不足）を踏み台にした暗黙の依存があり、`FormCheck` の API が変わると即座に二重実装になる。型は `as HTMLInputElement` キャストで誤魔化されており、型システムも問題を検知できない。Low ではない。
 - 修正は `src/components/DevtoolsPane/MediaTypeForm.tsx` 1 ファイル / 数行で完結する（共通 `FormCheck` には触らない）。
-- 関連する 0053 / 0054 と DevtoolsPane ファミリーで揃ってマージする想定のため Medium。
+- 関連する 0053 / 0054 と同じ DevtoolsPane ファミリーで、一連の UI 健全化の一部として位置付くため Medium。
 
 ## 現状の問題
 
@@ -72,7 +67,7 @@ function FormRadio(props: FormRadioProps) {
 }
 ```
 
-`new Event("change")` を生成 → `Object.defineProperty` で偽の `target.value` を貼る → 親の `onChange` に渡す。 DOM Standard の `Event` interface には `[Unforgeable]` 拡張属性が付かないため、 WebIDL の Attributes 規定 ( `[Unforgeable]` 非適用の attribute は対応する accessor property の `[[Configurable]]` が true となる) により `target` accessor property の `[[Configurable]]` は true となり、 どのブラウザでも `Object.defineProperty` による上書きは成功する (節番号は WebIDL Living Standard の版で変動するため引用しない)。
+`new Event("change")` を生成 → `Object.defineProperty` で偽の `target.value` を貼る → 親の `onChange` に渡す。 DOM Standard の `Event` interface には `[LegacyUnforgeable]` 拡張属性が付かないため、 WebIDL の Attributes 規定 ( `[LegacyUnforgeable]` 非適用の attribute は対応する accessor property の `[[Configurable]]` が true となる) により `target` accessor property の `[[Configurable]]` は true となり、 どのブラウザでも `Object.defineProperty` による上書きは成功する (節番号は WebIDL Living Standard の版で変動するため引用しない)。
 
 ### `MediaTypeForm` 親側の `onChange`
 
@@ -103,7 +98,7 @@ export const setMediaType = (value: SoraDevtoolsState["mediaType"]): void => {
 export const MEDIA_TYPES = ["getUserMedia", "getDisplayMedia", "fakeMedia", "mp4Media"] as const;
 ```
 
-`as const` で `("getUserMedia" | "getDisplayMedia" | "fakeMedia" | "mp4Media")[]` のリテラル union に narrow される。
+`as const` で `readonly ["getUserMedia", "getDisplayMedia", "fakeMedia", "mp4Media"]` になり、`(typeof MEDIA_TYPES)[number]` は 4 値のリテラル union になる。
 
 ## 設計方針
 
@@ -123,9 +118,10 @@ interface FormRadioProps {
 **after**:
 
 ```tsx
-// label は MEDIA_TYPES のリテラル union に narrow する。
-// MediaTypeForm 側の <FormRadio label="getUserMedia" ... /> 等は as const で
-// narrow されているため呼び出し側で as キャスト不要。onChange も同型を受け取る。
+// label と mediaTypeValue は MEDIA_TYPES のリテラル union に narrow する。
+// MediaTypeForm 側の <FormRadio label="getUserMedia" ... /> 等は文字列リテラルを
+// 直接渡しており、コンテキスト型からリテラル union に推論されるため as キャストは不要。
+// onChange も同じリテラル union を受け取る。
 interface FormRadioProps {
   label: (typeof MEDIA_TYPES)[number];
   mediaTypeValue: (typeof MEDIA_TYPES)[number];
@@ -153,7 +149,8 @@ onChange={(e: Event) => {
 
 ```tsx
 // FormCheck の <input> に value 属性が伝搬されないため、event.target.value からは
-// ラジオの選択値を取れない（HTML 仕様で未指定時は "on" が返る）。
+// ラジオの選択値を取れない（HTML Living Standard の Checkbox state / Radio Button state で
+// value content attribute 未指定時の missing value default は "on"。将来変更される可能性がある）。
 // 代わりに props.label をクロージャ捕捉して直接 onChange に渡す。
 // target.checked の判定のみ残す。
 onChange={(event: Event) => {
@@ -194,19 +191,19 @@ const onChange = (value: (typeof MEDIA_TYPES)[number]): void => {
 
 ## テスト戦略
 
-本修正は `FormRadio` の props 型変更と `MediaTypeForm` 内 closure 関数の書き換えに留まり、新規ロジック追加は無い（むしろ `checkFormValue` 経路の削除でロジックは減る）。
+本修正は `FormRadio` の props 型変更と `MediaTypeForm` 内 closure 関数の書き換えに留まり、新規ロジック追加は無い（むしろ `checkFormValue` 経路の削除でロジックは減る）。挙動は変えないため、既存のコンポーネントテスト基盤と既存テストで非退行を確認する。
 
-- **単体テスト**: 0053 / 0054 と同様、Preact コンポーネントの render 結果から radio の onChange 挙動を読み取る単体テスト基盤は現状本リポジトリには無い。本 issue のために基盤を立ち上げるコストは過大。追加なし。
+- **コンポーネントテスト**: `vitest.ct.config.ts` と `vitest-browser-preact` による `src/**/*.ct.tsx` のコンポーネントテスト基盤は既に存在する。`MediaTypeForm` の `FormRadio` の `onChange` 挙動はコンポーネント単体で検証できるが、本 issue は挙動不変のリファクタリングであり、`MEDIA_TYPES` の 4 値の切り替えは既存 e2e でも踏まれているため、新規のコンポーネントテストは追加しない。既存の `vp test run --config vitest.ct.config.ts` の非退行を確認する。
 - **PBT**: `MEDIA_TYPES` のリテラル union (4 値) に対する property test は意味が薄い（4 ケース全網羅は通常テストで十分）。追加なし。
-- **e2e (Playwright)**: 既存 e2e (`tests/sendrecv.test.ts` 等) は `MediaTypeForm` の選択遷移を踏むシナリオを持たない。本 issue では追加しない。
+- **e2e (Playwright)**: 既存の `tests/preview-update-mediastream.test.ts`、`tests/fake-media-camera-audio-toggle.test.ts`、`tests/mp4-media-stream-lazy-load.test.ts` が `MediaTypeForm` の radio (`#fakeMedia` / `#mp4Media`) を選択する経路を既に踏んでいる。本 issue では追加しない。
 - **手動検証**: 後述「検証手順」で 4 つの mediaType それぞれが反映されることを Chrome / Firefox / Safari で確認する。
 
 ## CHANGES.md エントリ
 
-本修正は現状クロスブラウザで動作している既存挙動の **リファクタリング** であり、ユーザーから見える挙動は変わらない。 `MediaTypeForm` というプロダクトコード本体の挙動 (内部実装) 変更であり、 `### misc` の前例 ( Preact / Tailwind / Vite+ 移行などツール・ビルド基盤の入れ替え) と性質が異なる。 `CHANGES.md` の `## develop` 直下に並ぶ `[CHANGE] connectSora の soraConnection.stream = null ハックを削除する` のような「プロダクトコード本体の内部実装変更」と同じ位置付けが妥当と判断し、 本 issue は `## develop` 直下の `[CHANGE]` 群末尾に追記する ( `### misc` には入れない)。
+本修正は現状クロスブラウザで動作している既存挙動の **リファクタリング** であり、ユーザーから見える挙動は変わらない。 `shiguredo-changelog` の「機能に直接影響しない変更（ドキュメント追加、リファクタリング等）は `### misc` サブセクションに記載すること」に従い、 `CHANGES.md` の `## develop` 配下の `### misc` の `[UPDATE]` 群末尾に追記する。
 
 ```
-- [CHANGE] `MediaTypeForm` の `FormRadio` から `new Event` + `Object.defineProperty` の合成イベント生成を撤廃する
+- [UPDATE] `MediaTypeForm` の `FormRadio` から `new Event` + `Object.defineProperty` の合成イベント生成を撤廃する
   - `onChange` シグネチャを `(value: (typeof MEDIA_TYPES)[number]) => void` に変更し、 `checkFormValue` 経由のランタイム検証も型 narrowing で代替する
   - @voluntas
 ```
@@ -214,7 +211,7 @@ const onChange = (value: (typeof MEDIA_TYPES)[number]): void => {
 ## スコープ外（および採用しないアプローチ）
 
 - **`FormCheck` への `value` props 追加案（不採用）**: `FormCheck` (`src/components/ui/FormCheck.tsx`) に `value?: string` props を追加し `<input value={value}>` で伝搬すれば、`MediaTypeForm` 側は `event.target.value` をそのまま読めて合成 Event が不要になる。ただし:
-  - `FormCheck` は他コンポーネント (`AudioForm` / `VideoForm` / `DataChannelForm` 等) からも使われており、影響範囲が広い。
+  - `FormCheck` を直接使っているのは `MediaTypeForm` と `SendDataChannelMessagingMessage` の 2 箇所で、 `FormCheck` の API 変更は `SendDataChannelMessagingMessage` の checkbox にも影響する。
   - `event.target.value` 経由は string 型で戻るため `checkFormValue` 経由が再び必要になり、`MEDIA_TYPES[number]` 型 narrowing の利点を失う。
   - radio の `name` グルーピングや `value` 衝突など Bootstrap 互換層の副作用検証が必要。
 
@@ -225,19 +222,19 @@ const onChange = (value: (typeof MEDIA_TYPES)[number]): void => {
 
 ## 関連 issue
 
-- [[0053-bug-fix-request-media-button-disabled]] / [[0054-bug-fix-update-media-stream-button-disabled]]: 同じ DevtoolsPane ファミリー。0053 / 0054 は「button の disabled 整合性」、本 issue は「radio form の合成 Event 撤廃」で別系統だが、DevtoolsPane の UI 健全化として揃ってマージする想定。
+- [[0053-bug-fix-request-media-button-disabled]] / [[0054-bug-fix-update-media-stream-button-disabled]]: 同じ DevtoolsPane ファミリー。0053 / 0054 は既に closed で、本 issue は「radio form の合成 Event 撤廃」として別系統。
 
 ## 検証手順
 
 ### A. 修正前の挙動確認（develop ブランチで実施）
 
-1. `pnpm dev` で起動。
-2. DevTools console で `setMediaType` の呼び出しに breakpoint を仕込む（または `console.log` を仮挿入）。
+1. `vp dev --port 3333` で起動。
+2. DevTools の Sources タブで `setMediaType` に breakpoint を置く（または `console.log` を一時挿入する）。
 3. `MediaTypeForm` で radio をクリックし、`setMediaType` が `"getUserMedia"` / `"getDisplayMedia"` / `"fakeMedia"` / `"mp4Media"` のいずれかで呼ばれることを Chrome で確認（現状の合成 Event 経路で動作している事実の確認）。
 
 ### B. 修正後の確認
 
-4. 修正後、4 つの radio すべてをクリックし、上部 DevtoolsPane の関連フォーム (`AudioInputForm` / `VideoInputForm` / `FrameRateForm` 等) の表示が `mediaType` 状態に追従して切り替わることを確認する。
+4. 修正後、4 つの radio すべてをクリックし、`mediaType` に追従するフォームの表示が切り替わることを確認する。`getUserMedia` では `AudioInputForm` / `VideoInputForm` が表示され、`fakeMedia` では `FakeVolumeForm` / `FakeVideoInfoForm` が表示され、`mp4Media` では `Mp4FileForm` が表示される。`facingMode` は `getUserMedia` 以外で disabled になる。
 5. `?mediaType=fakeMedia` などの URL クエリ反映 (`setMediaType` 経路) が壊れていないことを確認する。
 
 ### C. クロスブラウザ
@@ -248,13 +245,14 @@ const onChange = (value: (typeof MEDIA_TYPES)[number]): void => {
 
 ### D. テスト
 
-9. `pnpm test` が pass すること（`MEDIA_TYPES` を扱う既存テストの非退行）。
-10. 既存 Playwright e2e（`pnpm test:e2e`）が pass すること。
+9. `vp test run` が pass すること（`MEDIA_TYPES` を扱う既存テストの非退行）。
+10. `vp test run --config vitest.ct.config.ts` が pass すること（既存コンポーネントテストの非退行）。
+11. 既存 Playwright e2e が pass すること。`shiguredo-test` 規約に従い GitHub Actions での実行を基本とし、ローカルで実行する場合は `.env.local` に `E2E_TEST_SORA_SIGNALING_URL` などを設定した Sora 接続可能な環境で `vp exec playwright test --project=chromium` を実行する。
 
 ## 完了条件
 
 - 検証手順 A-D すべてが通過すること。
 - `MediaTypeForm.tsx` から `new Event` / `Object.defineProperty` / `checkFormValue` の呼び出しがすべて削除されていること（grep で確認）。
-- `FormRadioProps.label` および `onChange` が `(typeof MEDIA_TYPES)[number]` で型付けされていること。
-- `CHANGES.md` の `## develop` 直下の `[CHANGE]` 群末尾に上記エントリが追記され、担当者行が付いていること ( `### misc` ではなく `## develop` 直下に配置する)。
-- 既存テスト（`pnpm test`）および既存 Playwright e2e が pass すること。
+- `FormRadioProps` の `label` / `mediaTypeValue` と、`onChange` の引数が `(typeof MEDIA_TYPES)[number]` で型付けされていること。
+- `CHANGES.md` の `## develop` 配下の `### misc` の `[UPDATE]` 群末尾に上記エントリが追記され、担当者行が付いていること。
+- `vp test run`、`vp test run --config vitest.ct.config.ts`、および既存 Playwright e2e（Sora 依存テストは GitHub Actions または環境変数を設定したローカル環境）が pass すること。
