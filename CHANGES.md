@@ -85,6 +85,8 @@
   - @voluntas
 - [ADD] e2e テストで E2E_TEST_SORA_SIGNALING_URL 未設定時に即座に失敗させる requireSoraConnectionEnv を追加する
   - @voluntas
+- [UPDATE] Node.js を 26.15.1 に更新する
+  - @miosakuma
 - [UPDATE] package を更新する
   - vite (vite-plus-core): 1.4.0 -> 8.3.8000
   - vite-plus: 1.4.0 -> 1.7.0
