@@ -295,7 +295,7 @@ export function UpdateMediaStreamButton() {
 - [[0048-bug-fix-reconnect-double-launch]]: `reconnectSora` の同種 in-flight ガード。本 issue の wrapper パターンの参考元。両者のコード構造を揃える。
 - [[0053-bug-fix-request-media-button-disabled]]: 同じ DevtoolsPane の disabled 整合性ファミリー。`localMediaStream` 状態の反映方針が共通だが、本 issue は `isFormDisabled` を式に含めない点で 0053 とアプローチが異なる（理由は「`updateMediaStream` の主用途と過渡状態の整理」を参照）。
 - [[closed/0055-bug-fix-disconnect-button-preparing]]: 同上の disabled 整合性ファミリー（実装せず close）。
-- [[0056-bug-fix-media-type-form-synthetic-event]]: 同じ DevtoolsPane だが別系統。
+- [[0056-refactor-media-type-form-synthetic-event]]: 同じ DevtoolsPane だが別系統。
 
 ## 検証手順
 
