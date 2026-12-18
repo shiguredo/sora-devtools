@@ -5,7 +5,7 @@
 - Completed: {YYYY-MM-DD}
 - Model: DeepSeek V4 Pro
 - Branch: feature/add-sora-dependent-e2e
-- Polished: 2026-06-16
+- Polished: 2026-12-18
 - Deps-Open: 0038
 - Deps-Closed: 0037, 0063
 
@@ -139,7 +139,7 @@ export class DevtoolsPage {
 
   // Connect ボタンが押下可能かを判定する
   // 内部で既存の `CONNECT_BUTTON_SELECTOR` を使い page.locator(CONNECT_BUTTON_SELECTOR).isEnabled() を呼ぶ
-  // (`getByRole("button", { name: "connect" })` は部分一致で `disconnect` / `Reconnect` Toast にも match して strict mode violation になるため、既存の `button[name="connect"]` セレクタを使う)
+  // (`getByRole("button", { name: "connect" })` は部分一致で `disconnect` ボタンにも match して strict mode violation になるため、既存の `button[name="connect"]` セレクタを使う)
   // isEnabled() は即値判定のため、テスト側は expect.poll(() => devtools.isConnectButtonEnabled(), { timeout: 3000 }).toBe(true) で待つ
   async isConnectButtonEnabled(): Promise<boolean>;
 
@@ -230,9 +230,9 @@ export class DevtoolsPage {
 ### 動的検証
 
 - `.env.local` に `E2E_TEST_SORA_SIGNALING_URL` を設定した状態で `pnpm test:e2e` を実行したとき、本 issue で追加する 3 ファイルが全件通過すること
-- `pnpm exec playwright test --list tests/e2e-*.test.ts` で 3 件 (3 ファイル × 各 1 test) のテストが列挙されること
+- `pnpm exec playwright test --list tests/e2e-error-handling.test.ts tests/e2e-reconnect.test.ts tests/e2e-debug-pane.test.ts` で 3 件 (3 ファイル × 各 1 test) のテストが列挙されること
 - `.env.local` に `E2E_TEST_SORA_SIGNALING_URL` が未設定の状態で `pnpm test:e2e` を実行したとき、 #0063 の `requireSoraConnectionEnv()` により本 issue 追加分 3 ファイルが `E2E_TEST_SORA_SIGNALING_URL is not set` で即座に fail すること
-- `pnpm exec playwright test --grep lazy-load` で `noise-suppression-lazy-load.test.ts` / `mp4-media-stream-lazy-load.test.ts` の通過状態が追加前後で変わらないこと (回帰確認)
+- `pnpm exec playwright test --grep "noise-suppression|mp4-media-stream"` で `noise-suppression-lazy-load.test.ts` / `mp4-media-stream-lazy-load.test.ts` の通過状態が追加前後で変わらないこと (回帰確認)
 
 ## エッジケース
 
