@@ -183,7 +183,7 @@ closed/0033 で同じ「`MediaStream` 系を要するロジックは jsdom + モ
 - **`disconnected` 状態で `localMediaStream !== null` のときデバイスを変更したいケース**: 本 issue の修正後は Request Media が disable になるため、 Dispose Media → Request Media の 2 ステップ操作が必要になる ( `UpdateMediaStreamButton` は `updateMediaStream` の `connectionStatus === "disconnected"` 早期 return により実質的に no-op になるため動線として使えない)。本 issue では「重複 `getUserMedia` 呼び出し抑止」を優先し、デバイス変更動線の 1 ステップ化は別 issue で扱う。
 - **`role` 動的切替後の `localMediaStream` 残留**: `RoleForm` で `sendrecv` → `recvonly` に切り替えた場合、本 issue の修正後も `role === "recvonly"` 短絡で両ボタンとも disable のまま `localMediaStream` が残る。残留した stream をクリアする UI 動線追加 (例: role 切替時の自動 dispose) は別 issue で扱う。本 issue の修正後挙動には影響しない。
 - [[0054-bug-fix-update-media-stream-button-disabled]]: `UpdateMediaStreamButton` の disabled 欠落と in-flight ガード。本 issue の `localMediaStream` 状態反映の方針と同じ系列。
-- [[0056-bug-fix-media-type-form-synthetic-event]]: `MediaTypeForm` の合成 Event 問題。disabled 整合性とは別系統の UI 不具合。
+- [[0056-refactor-media-type-form-synthetic-event]]: `MediaTypeForm` の合成 Event 問題。disabled 整合性とは別系統の UI 不具合。
 - [[closed/0055-bug-fix-disconnect-button-preparing]]: closed（実装せず）。当初 `DisconnectButton` に `preparing` を追加する案だったが、`preparing` 中も Disconnect を許可する既存設計（closed/0007 で確立）を維持する判断で close された。本 issue の `isFormDisabled` 利用アプローチとは独立。
 - `onClick` 内 `void requestMedia()` の unhandled rejection 対応: `requestMedia` の `catch` 内で `setAPIErrorAlertMessage` 経由でアラート通知されるため実害は薄い。`.catch(() => {})` 追記は別 issue で検討。
 - `ReloadDevicesButton` その他 DevtoolsPane 全体の disabled マトリクス監査: 別 issue で扱う。
@@ -192,7 +192,7 @@ closed/0033 で同じ「`MediaStream` 系を要するロジックは jsdom + モ
 ## 関連 issue
 
 - [[0054-bug-fix-update-media-stream-button-disabled]]: 同じ DevtoolsPane の disabled 整合性ファミリー。`localMediaStream` 状態の反映方針が共通。
-- [[0056-bug-fix-media-type-form-synthetic-event]]: 同じ DevtoolsPane だが別系統。
+- [[0056-refactor-media-type-form-synthetic-event]]: 同じ DevtoolsPane だが別系統。
 
 ## 検証手順
 
