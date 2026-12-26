@@ -17,7 +17,6 @@ import {
   openSessionStore,
   removeSessionStoreDirectory,
   SESSION_TABLE_NAMES,
-  tryAcquireExclusiveStoreOpenLock,
 } from "@/sessionStorage";
 import type { SessionTableName } from "@/sessionStorage";
 import { buildConnectionsView, buildSessionsView } from "@/sessionViews";
@@ -446,14 +445,17 @@ async function initializeSessionStore(): Promise<void> {
     console.warn(`Failed to open session store; recreating it: ${firstMessage}`);
     // 壊れたディレクトリや互換性のないデータで開けない場合は、作り直して 1 度だけ再試行する
     // ほかのタブがストアを開いている場合は削除しない
-    const releaseRecreateLock = await tryAcquireExclusiveStoreOpenLock();
-    if (releaseRecreateLock === null) {
-      throw firstError;
-    }
     try {
       await removeSessionStoreDirectory();
-    } finally {
-      releaseRecreateLock();
+    } catch (error) {
+      // ほかのタブがストアを開いている場合は削除できないため、元のエラーを返す
+      if (
+        error instanceof Error &&
+        error.message.includes("another tab has the session store open")
+      ) {
+        throw firstError;
+      }
+      throw error;
     }
     await openSessionStore(handleDroppedRows, handleCommitError);
   }
@@ -1309,14 +1311,19 @@ export async function deleteSessionDatabaseFiles(): Promise<void> {
   if (isSessionStoreOpen()) {
     throw new Error("Cannot delete session database files while the session store is open");
   }
-  const releaseExclusiveLock = await tryAcquireExclusiveStoreOpenLock();
-  if (releaseExclusiveLock === null) {
-    throw new Error("Cannot delete session database files: another tab has the session store open");
-  }
   try {
     await removeSessionStoreDirectory();
-  } finally {
-    releaseExclusiveLock();
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      error.message.includes("another tab has the session store open")
+    ) {
+      throw new Error(
+        "Cannot delete session database files: another tab has the session store open",
+        { cause: error },
+      );
+    }
+    throw error;
   }
 }
 
@@ -1357,16 +1364,13 @@ export async function resetSessionDatabase(): Promise<void> {
   try {
     await close();
     // ほかのタブがストアを開いている間に削除すると、そのタブの書き込みが失われる
-    const releaseExclusiveLock = await tryAcquireExclusiveStoreOpenLock();
-    if (releaseExclusiveLock === null) {
-      await createSessionDatabase();
-      await whenReady();
-      throw new Error("Cannot reset session database: another tab has the session store open");
-    }
     try {
       await removeSessionStoreDirectory();
-    } finally {
-      releaseExclusiveLock();
+    } catch (error) {
+      // ストアを開き直してから、削除できなかった理由を呼び出し元へ返す
+      await createSessionDatabase();
+      await whenReady();
+      throw error;
     }
     await createSessionDatabase();
     await whenReady();

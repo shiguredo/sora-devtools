@@ -18,16 +18,6 @@ const SESSION_STORE_OPTIONS = {
   directory: SESSION_DIRECTORY,
 } as const;
 
-// アプリのストアを開いているタブを調整するためのロック
-// 履歴削除は、ほかのタブがストアを開いていないことをこのロックで確認してから行う
-const STORE_OPEN_LOCK = "sora-devtools-sessions:open";
-// 排他ロックの取得を待つ時間と再試行の間隔
-const STORE_OPEN_LOCK_TIMEOUT_MS = 1000;
-const STORE_OPEN_LOCK_RETRY_MS = 20;
-
-// ロックを取得できない環境向けの、何もしない解放関数
-const NOOP_RELEASE = (): void => {};
-
 // sessions テーブルのイベント行
 //
 // kind は "started" / "identified" / "ended" / "deleted" のいずれかである。
@@ -228,113 +218,6 @@ export interface SessionTables {
 let sessionStore: Store | null = null;
 let sessionTables: SessionTables | null = null;
 
-// ストアを開いている間保持する共有ロック
-interface StoreOpenLockHandle {
-  // ロックの解放を要求する
-  readonly release: () => void;
-  // ロックが実際に解放されるまで解決しない Promise
-  readonly released: Promise<unknown>;
-}
-
-// ロックを取得できない環境向けの、何もしないハンドル
-const NOOP_STORE_OPEN_LOCK: StoreOpenLockHandle = {
-  release: NOOP_RELEASE,
-  released: Promise.resolve(),
-};
-
-// ストアを開いている間保持している共有ロック
-let storeOpenLock: StoreOpenLockHandle | null = null;
-
-// Web Locks API が使えるかどうか
-function hasWebLocks(): boolean {
-  return (
-    typeof navigator !== "undefined" &&
-    "locks" in navigator &&
-    typeof navigator.locks.request === "function"
-  );
-}
-
-// ストアを開いている間保持する共有ロックを取得する
-async function holdStoreOpenLock(): Promise<StoreOpenLockHandle> {
-  if (!hasWebLocks()) {
-    return NOOP_STORE_OPEN_LOCK;
-  }
-  return new Promise<StoreOpenLockHandle>((resolve, reject) => {
-    const released = Promise.withResolvers<boolean>();
-    const request = navigator.locks.request(STORE_OPEN_LOCK, { mode: "shared" }, async () => {
-      const held = Promise.withResolvers<boolean>();
-      resolve({
-        release: () => {
-          held.resolve(true);
-        },
-        released: released.promise,
-      });
-      await held.promise;
-    });
-    void (async () => {
-      try {
-        await request;
-      } catch (error) {
-        reject(error instanceof Error ? error : new Error(String(error)));
-      } finally {
-        released.resolve(true);
-      }
-    })();
-  });
-}
-
-// 排他ロックを 1 回だけ試す。取得できなければ null
-async function tryAcquireStoreOpenLockOnce(): Promise<(() => void) | null> {
-  if (!hasWebLocks()) {
-    return NOOP_RELEASE;
-  }
-  return new Promise<(() => void) | null>((resolve) => {
-    const request = navigator.locks.request(
-      STORE_OPEN_LOCK,
-      { mode: "exclusive", ifAvailable: true },
-      async (lock) => {
-        if (lock === null) {
-          resolve(null);
-          return;
-        }
-        const held = Promise.withResolvers<boolean>();
-        resolve(() => {
-          held.resolve(true);
-        });
-        await held.promise;
-      },
-    );
-    void (async () => {
-      try {
-        await request;
-      } catch {
-        resolve(null);
-      }
-    })();
-  });
-}
-
-// ほかのタブがストアを開いていないことを確認するための排他ロックを取得する
-// 取得できなかった場合は null を返す
-export async function tryAcquireExclusiveStoreOpenLock(): Promise<(() => void) | null> {
-  if (!hasWebLocks()) {
-    return NOOP_RELEASE;
-  }
-  const deadline = Date.now() + STORE_OPEN_LOCK_TIMEOUT_MS;
-  for (;;) {
-    const release = await tryAcquireStoreOpenLockOnce();
-    if (release !== null) {
-      return release;
-    }
-    if (Date.now() >= deadline) {
-      return null;
-    }
-    await new Promise<void>((resolve) => {
-      setTimeout(resolve, STORE_OPEN_LOCK_RETRY_MS);
-    });
-  }
-}
-
 // ストアが開いているかどうか
 export function isSessionStoreOpen(): boolean {
   return sessionStore !== null;
@@ -363,22 +246,12 @@ export async function openSessionStore(
   if (sessionStore !== null) {
     return;
   }
-  // 履歴削除と競合しないよう、ストアを開く前に共有ロックを取得する
-  const openLock = await holdStoreOpenLock();
-  let opened: Store;
-  try {
-    opened = await Store.open(SESSION_STORE_OPTIONS);
-  } catch (error) {
-    openLock.release();
-    await openLock.released;
-    throw error;
-  }
+  const opened = await Store.open(SESSION_STORE_OPTIONS);
   try {
     opened.onDropped = onDropped;
     opened.onCommitError = onCommitError;
     sessionTables = await registerSessionTables(opened);
     sessionStore = opened;
-    storeOpenLock = openLock;
   } catch (error) {
     sessionStore = null;
     sessionTables = null;
@@ -386,9 +259,6 @@ export async function openSessionStore(
       await opened.close();
     } catch {
       // 開くこと自体に失敗しているため、close の失敗は無視する
-    } finally {
-      openLock.release();
-      await openLock.released;
     }
     throw error;
   }
@@ -439,26 +309,13 @@ export async function closeSessionStore(): Promise<void> {
   const opened = sessionStore;
   sessionStore = null;
   sessionTables = null;
-  const openLock = storeOpenLock;
-  storeOpenLock = null;
   if (opened === null) {
-    if (openLock !== null) {
-      openLock.release();
-      await openLock.released;
-    }
     return;
   }
   try {
     await opened.commit();
   } finally {
-    try {
-      await opened.close();
-    } finally {
-      if (openLock !== null) {
-        openLock.release();
-        await openLock.released;
-      }
-    }
+    await opened.close();
   }
 }
 
@@ -472,5 +329,15 @@ export async function removeSessionStoreDirectory(): Promise<void> {
   ) {
     return;
   }
-  await Store.destroy(SESSION_DIRECTORY);
+  try {
+    await Store.destroy(SESSION_DIRECTORY);
+  } catch (error) {
+    // Ake はほかのタブがストアを開いている間、カタログのロックを取得できず削除を拒否する
+    if (error instanceof Error && error.message.includes("iceberg catalog is in use")) {
+      throw new Error("Cannot delete session store: another tab has the session store open", {
+        cause: error,
+      });
+    }
+    throw error;
+  }
 }
