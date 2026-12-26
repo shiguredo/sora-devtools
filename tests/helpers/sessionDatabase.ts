@@ -28,13 +28,15 @@ export async function awaitSessionDatabaseReady(page: Page): Promise<void> {
   await page.evaluate(async (moduleUrl) => {
     const loaded: unknown = await import(/* @vite-ignore */ moduleUrl);
     const mod = loaded as {
+      createSessionDatabase: () => Promise<void>;
       whenReady: () => Promise<void>;
     };
+    await mod.createSessionDatabase();
     await mod.whenReady();
   }, SESSION_DATABASE_MODULE_URL);
 }
 
-// アプリ側シングルトンを close する（再 open 前の排他解除）
+// アプリ側シングルトンを close する（未確定の行をコミットしてストアを閉じる）
 export async function closeAppSessionDatabase(page: Page): Promise<void> {
   await page.evaluate(async (moduleUrl) => {
     const loaded: unknown = await import(/* @vite-ignore */ moduleUrl);
@@ -45,20 +47,7 @@ export async function closeAppSessionDatabase(page: Page): Promise<void> {
   }, SESSION_DATABASE_MODULE_URL);
 }
 
-// E2E の list / wait で close したあと、アプリ側シングルトンを再度開く
-export async function reopenAppSessionDatabase(page: Page): Promise<void> {
-  await page.evaluate(async (moduleUrl) => {
-    const loaded: unknown = await import(/* @vite-ignore */ moduleUrl);
-    const mod = loaded as {
-      createSessionDatabase: () => Promise<void>;
-      whenReady: () => Promise<void>;
-    };
-    await mod.createSessionDatabase();
-    await mod.whenReady();
-  }, SESSION_DATABASE_MODULE_URL);
-}
-
-// OPFS 上のセッション DB ファイルを削除する（close 後に呼ぶ）
+// Ake のストアを削除する（close 後に呼ぶ）
 export async function deleteSessionDatabaseFiles(page: Page): Promise<void> {
   await page.evaluate(async (moduleUrl) => {
     const loaded: unknown = await import(/* @vite-ignore */ moduleUrl);
@@ -69,52 +58,64 @@ export async function deleteSessionDatabaseFiles(page: Page): Promise<void> {
   }, SESSION_DATABASE_MODULE_URL);
 }
 
-// アプリ側 close → OPFS ファイル削除。既存 E2E の teardown からも利用する
+// アプリ側 close → ストア削除。既存 E2E の teardown からも利用する
 export async function cleanupSessionDatabase(page: Page): Promise<void> {
   // Vite の /src/* を解決できるよう、アプリオリジンへ遷移してから操作する
   const currentUrl = page.url();
   if (!currentUrl.startsWith("http://localhost:3333")) {
     await page.goto("http://localhost:3333/devtools/");
   }
-  await closeAppSessionDatabase(page);
-  await deleteSessionDatabaseFiles(page);
-}
-
-// アプリ DB を一時 close して SQL を実行し、必ずアプリ側を reopen する
-// （close したままにすると遅延 disconnect の ended_at 更新が no-op になる）
-async function querySessionDatabase<T>(page: Page, sql: string): Promise<T[]> {
-  await closeAppSessionDatabase(page);
-  try {
-    const rows = await page.evaluate(
-      async ({ moduleUrl, query }) => {
-        const loaded: unknown = await import(/* @vite-ignore */ moduleUrl);
-        const mod = loaded as {
-          querySessionDatabaseForE2e: (sql: string) => Promise<Array<Record<string, unknown>>>;
-        };
-        return mod.querySessionDatabaseForE2e(query);
-      },
-      { moduleUrl: SESSION_DATABASE_MODULE_URL, query: sql },
-    );
-    return rows as T[];
-  } finally {
-    await reopenAppSessionDatabase(page);
+  // アプリ側の動的 import による初期化が close 後に走る競合を避けるため、
+  // 先に初期化を完了させてから close する
+  await awaitSessionDatabaseReady(page);
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    await closeAppSessionDatabase(page);
+    await page.waitForTimeout(50);
+    const available = await page.evaluate(async (moduleUrl) => {
+      const loaded: unknown = await import(/* @vite-ignore */ moduleUrl);
+      const mod = loaded as {
+        isSessionDatabaseAvailable: () => boolean;
+      };
+      return mod.isSessionDatabaseAvailable();
+    }, SESSION_DATABASE_MODULE_URL);
+    if (!available) {
+      await deleteSessionDatabaseFiles(page);
+      return;
+    }
   }
+  throw new Error("Failed to close session store for cleanup");
 }
 
 // sessions 全行を取得する
 export async function listSessionRows(page: Page): Promise<SessionRow[]> {
-  return querySessionDatabase<SessionRow>(
-    page,
-    "SELECT id, session_id, connection_id, channel_id, role, CAST(ended_at AS VARCHAR) AS ended_at FROM sessions ORDER BY id",
-  );
+  const rows = await page.evaluate(async (moduleUrl) => {
+    const loaded: unknown = await import(/* @vite-ignore */ moduleUrl);
+    const mod = loaded as {
+      listSessions: () => Promise<
+        Array<{
+          id: number;
+          session_id: string | null;
+          connection_id: string | null;
+          channel_id: string | null;
+          role: string | null;
+          ended_at: string | null;
+        }>
+      >;
+    };
+    return mod.listSessions();
+  }, SESSION_DATABASE_MODULE_URL);
+  return rows.toSorted((left, right) => left.id - right.id);
 }
 
 // connections 全行を取得する
 export async function listConnectionRows(page: Page): Promise<ConnectionRow[]> {
-  return querySessionDatabase<ConnectionRow>(
-    page,
-    "SELECT id, session_db_id, session_id, connection_id, channel_id, CAST(ended_at AS VARCHAR) AS ended_at FROM connections ORDER BY id",
-  );
+  return page.evaluate(async (moduleUrl) => {
+    const loaded: unknown = await import(/* @vite-ignore */ moduleUrl);
+    const mod = loaded as {
+      listConnectionRowsForE2e: () => Promise<ConnectionRow[]>;
+    };
+    return mod.listConnectionRowsForE2e();
+  }, SESSION_DATABASE_MODULE_URL);
 }
 
 // fire-and-forget の ended_at 更新が反映されるまで待つ
@@ -159,13 +160,33 @@ export interface WebrtcStatsRow {
 
 // webrtc_stats 全行を取得する
 export async function listWebrtcStatsRows(page: Page): Promise<WebrtcStatsRow[]> {
-  return querySessionDatabase<WebrtcStatsRow>(
-    page,
-    "SELECT id, session_db_id, session_id, connection_id, channel_id, stats_type FROM webrtc_stats ORDER BY id",
+  return page.evaluate(async (moduleUrl) => {
+    const loaded: unknown = await import(/* @vite-ignore */ moduleUrl);
+    const mod = loaded as {
+      listWebrtcStatsRowsForE2e: () => Promise<WebrtcStatsRow[]>;
+    };
+    return mod.listWebrtcStatsRowsForE2e();
+  }, SESSION_DATABASE_MODULE_URL);
+}
+
+// 指定テーブルの現在有効なセッションの行を取得する
+export async function listSessionTableRows(
+  page: Page,
+  tableName: string,
+): Promise<Array<Record<string, unknown>>> {
+  return page.evaluate(
+    async ({ moduleUrl, name }) => {
+      const loaded: unknown = await import(/* @vite-ignore */ moduleUrl);
+      const mod = loaded as {
+        listSessionTableRowsForE2e: (tableName: string) => Promise<Array<Record<string, unknown>>>;
+      };
+      return mod.listSessionTableRowsForE2e(name);
+    },
+    { moduleUrl: SESSION_DATABASE_MODULE_URL, name: tableName },
   );
 }
 
-// 切断後の flush 反映を待つ（DuckDB 上の件数）
+// 切断後の flush 反映を待つ（Ake に追記された件数）
 export async function waitForWebrtcStats(
   page: Page,
   options: {
@@ -247,16 +268,44 @@ export async function countMessageRows(
   table: MessageTableName,
   sessionDbId: number,
 ): Promise<number> {
-  // DuckDB の COUNT(*) は BIGINT で返るため、number | bigint の両方を受ける
-  const rows = await querySessionDatabase<{ count: number | bigint }>(
-    page,
-    `SELECT COUNT(*) AS count FROM ${table} WHERE session_db_id = ${String(sessionDbId)}`,
+  return page.evaluate(
+    async ({ moduleUrl, tableName, id }) => {
+      const loaded: unknown = await import(/* @vite-ignore */ moduleUrl);
+      const mod = loaded as {
+        queryTimelineMessagesPage: (
+          sessionDbId: number,
+          options: { limit: number },
+        ) => Promise<{ totalCount: number }>;
+        queryNotifyMessagesPage: (
+          sessionDbId: number,
+          options: { limit: number },
+        ) => Promise<{ totalCount: number }>;
+        querySignalingMessagesPage: (
+          sessionDbId: number,
+          options: { limit: number },
+        ) => Promise<{ totalCount: number }>;
+        queryLogMessagesPage: (
+          sessionDbId: number,
+          options: { limit: number },
+        ) => Promise<{ totalCount: number }>;
+        queryPushMessagesPage: (
+          sessionDbId: number,
+          options: { limit: number },
+        ) => Promise<{ totalCount: number }>;
+      };
+      const queries = {
+        timeline_messages: mod.queryTimelineMessagesPage,
+        notify_messages: mod.queryNotifyMessagesPage,
+        signaling_messages: mod.querySignalingMessagesPage,
+        log_messages: mod.queryLogMessagesPage,
+        push_messages: mod.queryPushMessagesPage,
+      };
+      const query = queries[tableName];
+      const result = await query(id, { limit: 1 });
+      return result.totalCount;
+    },
+    { moduleUrl: SESSION_DATABASE_MODULE_URL, tableName: table, id: sessionDbId },
   );
-  if (rows.length === 0) {
-    return 0;
-  }
-  const [first] = rows;
-  return Number(first.count);
 }
 
 // fire-and-forget のメッセージ INSERT が反映されるまで件数が minCount 以上になるのを待つ

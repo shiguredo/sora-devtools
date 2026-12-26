@@ -22,7 +22,7 @@ test.describe("session persist before database ready", () => {
     await cleanupSessionDatabase(page);
   });
 
-  // DuckDB 初期化完了を待たずに Connect しても sessions が残ることを確認する
+  // 永続化ストアの初期化完了を待たずに Connect しても sessions が残ることを確認する
   test("初期化完了前の接続でも /sessions 一覧に残る", async ({ page }) => {
     const env = requireSoraConnectionEnv();
     const channelId = `${env.channelIdPrefix}session-persist-before-ready`;

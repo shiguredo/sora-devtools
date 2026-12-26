@@ -6,6 +6,7 @@ import {
   callDeleteSession,
   cleanupSessionDatabase,
   countMessageRows,
+  listSessionTableRows,
   waitForEndedAt,
   waitForMessageRows,
 } from "./helpers/sessionDatabase.ts";
@@ -77,12 +78,89 @@ test.describe("session debug message persistence", () => {
     await page.getByTestId("session-messages-tab-signaling").click();
     await expect(page.getByTestId("session-messages-list")).toBeVisible({ timeout: 10_000 });
 
-    // deleteSession 後は 5 メッセージテーブルいずれも 0 件
+    // deleteSession 後は削除済みセッションとして 5 メッセージテーブルいずれも読み取り対象から外れる
     await callDeleteSession(page, session.id);
     expect(await countMessageRows(page, "timeline_messages", session.id)).toBe(0);
     expect(await countMessageRows(page, "notify_messages", session.id)).toBe(0);
     expect(await countMessageRows(page, "signaling_messages", session.id)).toBe(0);
     expect(await countMessageRows(page, "log_messages", session.id)).toBe(0);
     expect(await countMessageRows(page, "push_messages", session.id)).toBe(0);
+  });
+
+  test("Codec capability と RPC の結果がセッションへ保存される", async ({ page }) => {
+    const env = requireSoraConnectionEnv();
+    const channelId = `${env.channelIdPrefix}session-db-codec-rpc`;
+
+    const devtools = new DevtoolsPage(page);
+    await devtools.navigate({
+      role: "sendrecv",
+      channelId,
+      signalingUrlCandidates: [env.signalingUrl],
+      accessToken: env.accessToken,
+      videoCodecType: "VP9",
+      debug: true,
+      debugType: "codec",
+    });
+    await awaitSessionDatabaseReady(page);
+    await devtools.connect();
+    await devtools.waitForConnection();
+    const connectionId = await devtools.getConnectionId();
+    expect(connectionId).toBeTruthy();
+    if (!connectionId) {
+      throw new Error("expected non-empty connection ID");
+    }
+
+    // 接続時に Codec タブの capability が保存される
+    await expect
+      .poll(
+        async () => {
+          const rows = await listSessionTableRows(page, "codec_capabilities");
+          return rows.length;
+        },
+        {
+          timeout: 10_000,
+        },
+      )
+      .toBeGreaterThan(0);
+    const codecRows = await listSessionTableRows(page, "codec_capabilities");
+    expect(codecRows.some((row) => row.title === "Video RTCRtpSender CapabilitiesCodec")).toBe(
+      true,
+    );
+
+    // RPC タブに表示される結果が保存される。機密キーはマスクされる
+    await page.evaluate(async () => {
+      const actionsUrl = "/src/app/actions.ts";
+      const loaded: unknown = await import(/* @vite-ignore */ actionsUrl);
+      const actions = loaded as {
+        setRpcObject: (rpcObject: Record<string, unknown>) => void;
+      };
+      actions.setRpcObject({
+        timestamp: Date.now(),
+        method: "rpc.test",
+        params: { token: "secret-value", value: 1 },
+        result: { ok: true },
+        duration: 12,
+      });
+    });
+    await expect
+      .poll(
+        async () => {
+          const rows = await listSessionTableRows(page, "rpc_objects");
+          return rows.length;
+        },
+        {
+          timeout: 10_000,
+        },
+      )
+      .toBeGreaterThan(0);
+    const rpcRows = await listSessionTableRows(page, "rpc_objects");
+    expect(rpcRows.some((row) => row.method === "rpc.test")).toBe(true);
+    const rpcPayload = String(rpcRows.find((row) => row.method === "rpc.test")?.payload_json);
+    expect(rpcPayload).toContain('"token":"***"');
+    expect(rpcPayload).not.toContain("secret-value");
+
+    await page.waitForTimeout(1000);
+    await devtools.disconnect();
+    await waitForEndedAt(page, { connectionId });
   });
 });

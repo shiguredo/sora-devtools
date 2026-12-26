@@ -17,9 +17,18 @@ function ButtonClear() {
 }
 
 function Collapse(props: DataChannelMessage) {
-  const { data, label, timestamp } = props;
+  const { data, label, timestamp, direction } = props;
+  const directionText = direction === "sent" ? "送信" : "受信";
   if (!data) {
-    return <Message title={label} timestamp={timestamp} description="" defaultShow wordBreak />;
+    return (
+      <Message
+        title={`${directionText} ${label}`}
+        timestamp={timestamp}
+        description=""
+        defaultShow
+        wordBreak
+      />
+    );
   }
   const headText = new TextDecoder().decode(data.slice(0, 6));
   if (headText === "ZAKURO") {
@@ -31,7 +40,7 @@ function Collapse(props: DataChannelMessage) {
     const description = `connectionId: ${connectionId}\nUnixTimeMicro: ${unixTimeMicro}\nCounter: ${counter}\nByteLength: ${byteLength}`;
     return (
       <Message
-        title={`${label} ZAKURO`}
+        title={`${directionText} ${label} ZAKURO`}
         timestamp={timestamp}
         description={description}
         defaultShow
@@ -42,7 +51,13 @@ function Collapse(props: DataChannelMessage) {
   const uint8array = new Uint8Array(data);
   const description = `${uint8array.toString()}\n(${new TextDecoder().decode(data)})`;
   return (
-    <Message title={label} timestamp={timestamp} description={description} defaultShow wordBreak />
+    <Message
+      title={`${directionText} ${label}`}
+      timestamp={timestamp}
+      description={description}
+      defaultShow
+      wordBreak
+    />
   );
 }
 

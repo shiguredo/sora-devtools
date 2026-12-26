@@ -343,6 +343,7 @@ export interface DataChannelMessage {
   timestamp: number;
   label: string;
   data?: ArrayBuffer;
+  direction: "sent" | "received";
 }
 
 // Debug 表示タブ選択状態用の Type

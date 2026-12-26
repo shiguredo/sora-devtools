@@ -1,28 +1,11 @@
 import path from "node:path";
 import preactPlugin from "@preact/preset-vite";
 import tailwindcss from "@tailwindcss/vite";
-import { createLogger, defineConfig, loadEnv } from "vite-plus";
+import { defineConfig, loadEnv } from "vite-plus";
 
 const rootDir = import.meta.dirname;
 
-// @duckdb/duckdb-wasm の worker sourcemap がパッケージ外の apache-arrow を指すため
-// Vite が出す警告は無害だがノイズになるので抑止する
-const logger = createLogger();
-const warnOnce = logger.warnOnce.bind(logger);
-logger.warnOnce = (msg, options) => {
-  if (
-    msg.includes("@duckdb/duckdb-wasm") &&
-    msg.includes("Sourcemap for") &&
-    (msg.includes("points to a source file outside its package") ||
-      msg.includes("points to missing source files"))
-  ) {
-    return;
-  }
-  warnOnce(msg, options);
-};
-
 const baseConfig = defineConfig({
-  customLogger: logger,
   plugins: [preactPlugin(), tailwindcss()],
   build: {
     minify: "oxc",
@@ -37,15 +20,13 @@ const baseConfig = defineConfig({
         manualChunks(moduleId) {
           // より長いパッケージ名を先に置き、moduleId.includes の誤マッチを防ぐ
           const chunks: Record<string, string[]> = {
-            "duckdb-wasm": ["@duckdb/duckdb-wasm"],
-            "apache-arrow": ["apache-arrow"],
+            ake: ["@shiguredo/ake"],
             "preact-iso": ["preact-iso"],
             preact: ["preact"],
             "mp4-media-stream": ["@shiguredo/mp4-media-stream"],
             "noise-suppression": ["@shiguredo/noise-suppression"],
             "virtual-background": ["@shiguredo/virtual-background"],
             "sora-js-sdk": ["sora-js-sdk"],
-            uplot: ["uplot"],
           };
           const matched = Object.entries(chunks).find(([, modules]) =>
             modules.some((mod) => moduleId.includes(`node_modules/${mod}`)),

@@ -130,7 +130,10 @@ function PrivacyNotice() {
       <ul className="list-disc space-y-1 pl-5">
         <li>データは端末内の OPFS に保存され、外部サーバーには送信されません</li>
         <li>接続記録に端末情報（IP アドレス等）が含まれることがあります</li>
-        <li>複数タブで同時に開くとデータ破損のリスクがあります。1 つのタブだけを使ってください</li>
+        <li>
+          別タブでセッションストアを開いたまま履歴削除すると失敗します。すべてのタブを閉じてから、1
+          つのタブで履歴削除を行ってください
+        </li>
       </ul>
     </aside>
   );
@@ -324,7 +327,7 @@ function Sessions() {
   } else if (!databaseAvailable) {
     listBody = (
       <p className="text-bs-secondary" data-testid="session-database-unavailable">
-        セッション永続化が利用できません（OPFS 非対応、またはデータベース初期化に失敗しています）
+        セッション永続化が利用できません（OPFS 非対応、またはストアの初期化に失敗しています）
       </p>
     );
   } else {

@@ -13,13 +13,20 @@
 
 ## 依存ライブラリ
 
-### `@duckdb/duckdb-wasm`
+### `@shiguredo/ake`
 
-- バージョンは `1.32.0` に固定すること
-- `1.33.1-dev34.0` 以降は `opfs://` への書き込みがメモリ上だけで終わり、再 open でテーブルが消える
-- npm `next` の `1.33.1-dev110.0` でも e2e の再 open で `sessions` が消える
-- 原因は duckdb/duckdb-wasm#2192。修正が npm の `latest` に入り e2e が通るまで更新しないこと
-- `pnpm-workspace.yaml` の `overrides` でも `1.32.0` を強制している。`package.json` だけ上げても lock は変わらない
+- バージョンは `2026.1.0-canary.8` に固定して指定すること
+  - Ake は破壊的変更を継続して行うため、更新時は必ず ake リポジトリの `skills/ake-js/SKILL.md` と `docs/API.md` を読むこと
+- Sessions の永続化に利用する。Iceberg v3 のテーブルとして OPFS に Parquet、IndexedDB にカタログを保存する
+- アプリは追記専用として扱い、行の更新・削除は行わないこと
+- sessions / connections の状態変化はイベント行の追記で表し、読み取り時に TypeScript のビューで最新状態を再構築すること
+- セッションの削除は tombstone イベント、全履歴の削除は `Store.destroy()` による OPFS ディレクトリと IndexedDB カタログの削除で行うこと
+- `Store.openTable()` は非同期であるため、登録が解決するまで待ってからテーブルを使うこと
+- `Store.snapshot()` は公開済みのスナップショットだけを返す。未公開の行は読み取りに出てこない
+- 読み取りは Ake の `store.read()` / `store.readStream()` で行い、イベント行から最新状態を再構築すること
+- 選択したセッションは一時ストアへ書き直し、Iceberg の metadata / manifest / Parquet を無圧縮 tar にまとめてダウンロードできるようにすること
+- SharedWorker と Wasm を含むため、Sessions 無効ビルドでは動的 import ごとデッドコード除去されるようにすること
+- 追記専用のため stats / メッセージの物理削除は行わない。容量が問題になった場合は圧縮・期間制限を別途検討すること
 
 ## デバッグについて
 

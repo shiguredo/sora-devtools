@@ -8,12 +8,14 @@ import { extractDataChannelHeaderInfos } from "./../dataChannelMessaging.ts";
 import type {
   ChannelConnection,
   ConnectionOptionsState,
+  DataChannelMessage,
   Json,
   LogMessage,
   NotifyMessage,
   PushMessage,
   QueryStringParameters,
   RTCIceLocalCandidateStats,
+  RpcObject,
   SignalingMessage,
   SoraDevtoolsState,
   SoraNotifyMessage,
@@ -43,16 +45,20 @@ import {
   isNoiseSuppressionSupported,
   runWithNoiseSuppressionProcessorLock,
 } from "./../noiseSuppression.ts";
+import { collectCodecCapabilities } from "./../codecCapabilities.ts";
 import { loadUrlEntries } from "./../opfs.ts";
 import {
   enqueueStats,
   flushStatsBuffer,
   getCurrentConnectionId,
   getCurrentSessionDbId,
+  insertCodecCapabilities,
   insertConnection,
+  insertDataChannelMessage,
   insertLogMessage,
   insertNotifyMessage,
   insertPushMessage,
+  insertRpcObject,
   insertSession,
   insertSignalingMessage,
   insertTimelineMessage,
@@ -95,7 +101,7 @@ function clearDisconnectPersistence(): void {
   disconnectPersistence = null;
 }
 
-// signal 更新と DuckDB 書き込みを対で行う。sessionDbId が null なら signal のみ。
+// signal 更新と永続化を対で行う。sessionDbId が null なら signal のみ。
 function persistTimelineMessage(
   sessionDbId: number | null,
   connectionId: string | null,
@@ -149,6 +155,53 @@ function persistPushMessage(
   }
   runPersistenceTask(async () => {
     await insertPushMessage(sessionDbId, connectionId, message);
+  });
+}
+
+function persistDataChannelMessage(
+  sessionDbId: number | null,
+  connectionId: string | null,
+  message: DataChannelMessage,
+): void {
+  if (sessionDbId === null) {
+    return;
+  }
+  runPersistenceTask(async () => {
+    await insertDataChannelMessage(sessionDbId, connectionId, message);
+  });
+}
+
+// 送信した DataChannel メッセージをデバッグ表示とセッションへ記録する
+export function recordSentDataChannelMessage(label: string, data: Uint8Array): void {
+  const dataBuffer = data.buffer.slice(
+    data.byteOffset,
+    data.byteOffset + data.byteLength,
+  ) as ArrayBuffer;
+  const message: DataChannelMessage = {
+    timestamp: Date.now(),
+    label,
+    data: dataBuffer,
+    direction: "sent",
+  };
+  signals.setDataChannelMessage(message);
+  const sessionDbId = getCurrentSessionDbId();
+  if (sessionDbId === null) {
+    return;
+  }
+  persistDataChannelMessage(sessionDbId, getCurrentConnectionId(), message);
+}
+
+// Codec タブに表示する capability をセッション開始時に保存する
+function persistCodecCapabilities(sessionDbId: number | null): void {
+  if (sessionDbId === null) {
+    return;
+  }
+  const entries = collectCodecCapabilities();
+  if (entries.length === 0) {
+    return;
+  }
+  runPersistenceTask(async () => {
+    await insertCodecCapabilities(sessionDbId, entries);
   });
 }
 
@@ -215,7 +268,7 @@ function connectionIdFromPersistence(
   return persistence.persistedConnectionId ?? persistence.observedConnectionId;
 }
 
-// stats バッファを fire-and-forget で flush する（DuckDB への書き込み）
+// stats バッファを fire-and-forget で flush する（Ake への書き込み）
 function persistStatsFlush(sessionDbId: number | null | undefined): void {
   if (sessionDbId === null || sessionDbId === undefined) {
     return;
@@ -1724,11 +1777,14 @@ function setSoraCallbacks(
     if (!isCurrent()) {
       return;
     }
-    signals.setDataChannelMessage({
+    const message: DataChannelMessage = {
       timestamp: Date.now(),
       label: event.label,
       data: event.data,
-    });
+      direction: "received",
+    };
+    signals.setDataChannelMessage(message);
+    persistDataChannelMessage(sessionDbIdForCallback(), connectionIdForCallback(), message);
   });
   soraConnection.on("datachannel", (event) => {
     if (!isCurrent()) {
@@ -2135,6 +2191,7 @@ export const connectSora = async (): Promise<void> => {
   // 検知ポイント 1 通過後・createSoraConnectionByRole 前に sessions を INSERT する
   // metadata のマスクは insertSession 内で行う
   const sessionDbId = await insertSession(signals.channelId.value, signals.role.value, metadata);
+  persistCodecCapabilities(sessionDbId);
   const persistence: SessionPersistenceState | null =
     sessionDbId === null
       ? null
@@ -2345,6 +2402,7 @@ const reconnectSoraImpl = async (): Promise<void> => {
   const { connection, connectionOptions, metadata } = prepareSignalingConnection();
   // prepareSignalingConnection 後・createMediaStream 前に sessions を INSERT する
   const sessionDbId = await insertSession(signals.channelId.value, signals.role.value, metadata);
+  persistCodecCapabilities(sessionDbId);
   const persistence: SessionPersistenceState | null =
     sessionDbId === null
       ? null
@@ -3012,6 +3070,19 @@ const stopLocalAudioTrack = async (
     }
   });
 
+// RPC の結果をデバッグ表示用の signal に追加し、セッションへ保存する
+export function setRpcObject(rpcObject: RpcObject): void {
+  signals.setRpcObject(rpcObject);
+  const sessionDbId = getCurrentSessionDbId();
+  if (sessionDbId === null) {
+    return;
+  }
+  const connectionId = getCurrentConnectionId();
+  runPersistenceTask(async () => {
+    await insertRpcObject(sessionDbId, connectionId, rpcObject);
+  });
+}
+
 // Re-export all actions from signals for backward compatibility
 export {
   clearApiObjects,
@@ -3077,7 +3148,6 @@ export {
   setRole,
   setResolution,
   setApiObject,
-  setRpcObject,
   setSignalingNotifyMetadata,
   setSignalingUrlCandidates,
   setForwardingFilters,

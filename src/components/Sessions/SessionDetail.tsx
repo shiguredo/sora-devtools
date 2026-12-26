@@ -1,21 +1,9 @@
 import { useEffect, useState } from "preact/hooks";
 
 import { SessionDebugMessages } from "@/components/Sessions/SessionDebugMessages";
-import { StatsChart } from "@/components/Sessions/StatsChart";
-import { StatsRawPanel } from "@/components/Sessions/StatsRawPanel";
-import {
-  getCurrentSessionDbId,
-  getSession,
-  queryStatsAggregates,
-  queryStatsTimeseries,
-  whenReady,
-} from "@/sessionDatabase";
-import type {
-  ConnectionListRow,
-  SessionDetail as SessionDetailData,
-  StatsAggregates,
-  StatsTimeseriesPoint,
-} from "@/sessionDatabase";
+import { createSessionIcebergArchive } from "@/sessionArchive";
+import { getCurrentSessionDbId, getSession, whenReady } from "@/sessionDatabase";
+import type { ConnectionListRow, SessionDetail as SessionDetailData } from "@/sessionDatabase";
 import { deriveSessionStatus, sessionStatusLabel } from "@/sessionStatus";
 
 export interface SessionDetailProps {
@@ -29,27 +17,17 @@ function displayOrDash(value: string | number | null | undefined): string {
   return String(value);
 }
 
-function formatNullableNumber(value: number | null): string {
-  if (value === null) {
-    return "—";
-  }
-  return String(value);
-}
-
-// 詳細パネル: メタデータ・connections・stats 集計 / 時系列 / 生データ
+// 詳細パネル: メタデータ・connections・デバッグメッセージ
 export function SessionDetail({ sessionDbId }: SessionDetailProps) {
   const [detail, setDetail] = useState<SessionDetailData | null>(null);
-  const [aggregates, setAggregates] = useState<StatsAggregates | null>(null);
-  const [timeseries, setTimeseries] = useState<StatsTimeseriesPoint[]>([]);
-  const [intervalSec, setIntervalSec] = useState<1 | 10 | 60>(1);
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [downloading, setDownloading] = useState(false);
+  const [archiveErrorMessage, setArchiveErrorMessage] = useState<string | null>(null);
 
   useEffect(() => {
     if (sessionDbId === undefined) {
       setDetail(null);
-      setAggregates(null);
-      setTimeseries([]);
       setErrorMessage(null);
       return;
     }
@@ -72,23 +50,10 @@ export function SessionDetail({ sessionDbId }: SessionDetailProps) {
         }
         if (loaded === null) {
           setDetail(null);
-          setAggregates(null);
-          setTimeseries([]);
           setLoading(false);
           return;
         }
-        const [agg, series] = await Promise.all([
-          queryStatsAggregates(sessionDbId),
-          queryStatsTimeseries(sessionDbId, { intervalSec }),
-        ]);
-        // await 中に cleanup で cancelled が立つ可能性がある
-        // oxlint-disable-next-line typescript/no-unnecessary-condition
-        if (active.cancelled) {
-          return;
-        }
         setDetail(loaded);
-        setAggregates(agg);
-        setTimeseries(series);
         setLoading(false);
       } catch (error) {
         if (active.cancelled) {
@@ -104,7 +69,7 @@ export function SessionDetail({ sessionDbId }: SessionDetailProps) {
     return () => {
       active.cancelled = true;
     };
-  }, [sessionDbId, intervalSec]);
+  }, [sessionDbId]);
 
   if (sessionDbId === undefined) {
     return (
@@ -149,9 +114,57 @@ export function SessionDetail({ sessionDbId }: SessionDetailProps) {
     currentSessionDbId,
   );
 
+  const handleDownloadArchive = async (): Promise<void> => {
+    if (downloading) {
+      return;
+    }
+    setDownloading(true);
+    setArchiveErrorMessage(null);
+    try {
+      const archive = await createSessionIcebergArchive(sessionDbId);
+      const url = URL.createObjectURL(archive.blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = archive.fileName;
+      anchor.click();
+      setTimeout(() => {
+        URL.revokeObjectURL(url);
+      }, 0);
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Failed to create Iceberg tar archive";
+      console.warn(`Session archive creation failed: ${message}`);
+      setArchiveErrorMessage(message);
+    } finally {
+      setDownloading(false);
+    }
+  };
+
   return (
     <div data-testid="session-detail" data-session-db-id={String(detail.session.id)}>
-      <h2 className="mb-2 text-lg font-semibold">セッション詳細</h2>
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <h2 className="text-lg font-semibold">セッション詳細</h2>
+        <button
+          type="button"
+          className="rounded border border-bs-secondary px-2 py-0.5 text-sm"
+          data-testid="download-session-archive"
+          disabled={downloading}
+          onClick={() => {
+            void handleDownloadArchive();
+          }}
+        >
+          {downloading ? "tar を準備中..." : "Iceberg tar をダウンロード"}
+        </button>
+      </div>
+      {archiveErrorMessage === null ? null : (
+        <div
+          className="mb-4 rounded border border-red-400 bg-red-50 p-3 text-sm text-red-800"
+          data-testid="session-archive-error"
+          role="alert"
+        >
+          Iceberg tar の作成に失敗しました: {archiveErrorMessage}
+        </div>
+      )}
       <dl className="mb-4 grid grid-cols-1 gap-2 text-sm md:grid-cols-2">
         <div>
           <dt className="text-bs-secondary">sessionDbId</dt>
@@ -185,83 +198,6 @@ export function SessionDetail({ sessionDbId }: SessionDetailProps) {
 
       <h3 className="mb-2 text-base font-semibold">connections</h3>
       <ConnectionsTable connections={detail.connections} />
-
-      <h3 className="mb-2 mt-4 text-base font-semibold">WebRTC stats 集計</h3>
-      {aggregates === null ? (
-        <p className="text-sm text-bs-secondary">集計データがありません</p>
-      ) : (
-        <dl
-          className="mb-4 grid grid-cols-2 gap-2 text-sm md:grid-cols-4"
-          data-testid="stats-aggregates"
-        >
-          <div>
-            <dt className="text-bs-secondary">packets_received</dt>
-            <dd>{formatNullableNumber(aggregates.packets_received)}</dd>
-          </div>
-          <div>
-            <dt className="text-bs-secondary">packets_sent</dt>
-            <dd>{formatNullableNumber(aggregates.packets_sent)}</dd>
-          </div>
-          <div>
-            <dt className="text-bs-secondary">packet_loss_rate</dt>
-            <dd>{formatNullableNumber(aggregates.packet_loss_rate)}</dd>
-          </div>
-          <div>
-            <dt className="text-bs-secondary">rtt_min</dt>
-            <dd>{formatNullableNumber(aggregates.rtt_min)}</dd>
-          </div>
-          <div>
-            <dt className="text-bs-secondary">rtt_max</dt>
-            <dd>{formatNullableNumber(aggregates.rtt_max)}</dd>
-          </div>
-          <div>
-            <dt className="text-bs-secondary">rtt_avg</dt>
-            <dd>{formatNullableNumber(aggregates.rtt_avg)}</dd>
-          </div>
-          <div>
-            <dt className="text-bs-secondary">bitrate_send_bps</dt>
-            <dd>{formatNullableNumber(aggregates.bitrate_send_bps)}</dd>
-          </div>
-          <div>
-            <dt className="text-bs-secondary">bitrate_recv_bps</dt>
-            <dd>{formatNullableNumber(aggregates.bitrate_recv_bps)}</dd>
-          </div>
-        </dl>
-      )}
-
-      <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
-        <div>
-          <h3 className="text-base font-semibold">時系列</h3>
-          <p className="mt-0.5 text-xs text-bs-secondary">
-            getStats は 1 秒間隔。横軸は JST の実時刻
-          </p>
-        </div>
-        <label className="text-sm text-bs-secondary">
-          表示間隔
-          <select
-            className="ml-2 rounded border border-bs-secondary bg-white px-2 py-1 text-bs-body"
-            value={String(intervalSec)}
-            data-testid="timeseries-interval"
-            onChange={(event) => {
-              const next = Number(event.currentTarget.value);
-              if (next === 1 || next === 10 || next === 60) {
-                setIntervalSec(next);
-              }
-            }}
-          >
-            <option value="1">1 秒</option>
-            <option value="10">10 秒</option>
-            <option value="60">1 分</option>
-          </select>
-        </label>
-      </div>
-      <div className="flex flex-col gap-4" data-testid="stats-timeseries">
-        <StatsChart points={timeseries} metric="bitrate_send_bps" title="送信ビットレート" />
-        <StatsChart points={timeseries} metric="bitrate_recv_bps" title="受信ビットレート" />
-        <StatsChart points={timeseries} metric="round_trip_time" title="RTT" />
-      </div>
-
-      <StatsRawPanel sessionDbId={detail.session.id} />
 
       <SessionDebugMessages sessionDbId={detail.session.id} />
     </div>

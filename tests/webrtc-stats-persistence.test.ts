@@ -22,7 +22,7 @@ test.describe("webrtc stats persistence", () => {
     await cleanupSessionDatabase(page);
   });
 
-  test("切断後に webrtc_stats が DuckDB へ保存されリロード後も残る", async ({ page }) => {
+  test("切断後に webrtc_stats が Ake へ保存されリロード後も残る", async ({ page }) => {
     const env = requireSoraConnectionEnv();
     const channelId = `${env.channelIdPrefix}session-db-stats-persist`;
 
