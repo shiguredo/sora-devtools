@@ -355,16 +355,16 @@ export async function openSessionStore(
 }
 
 // アプリが使うテーブルをすべて登録する
-// table() は登録が終わるまで解決しないため、1 つずつ順に待つ
+// openTable() は登録が終わるまで解決しないため、1 つずつ順に待つ
 async function registerSessionTables(store: Store): Promise<SessionTables> {
-  const sessionEvents = await store.table("session_events", SESSION_EVENTS_SCHEMA);
-  const connectionEvents = await store.table("connection_events", CONNECTION_EVENTS_SCHEMA);
-  const webrtcStats = await store.table("webrtc_stats", WEBRTC_STATS_SCHEMA);
-  const timelineMessages = await store.table("timeline_messages", TIMELINE_MESSAGES_SCHEMA);
-  const notifyMessages = await store.table("notify_messages", NOTIFY_MESSAGES_SCHEMA);
-  const signalingMessages = await store.table("signaling_messages", SIGNALING_MESSAGES_SCHEMA);
-  const logMessages = await store.table("log_messages", LOG_MESSAGES_SCHEMA);
-  const pushMessages = await store.table("push_messages", PUSH_MESSAGES_SCHEMA);
+  const sessionEvents = await store.openTable("session_events", SESSION_EVENTS_SCHEMA);
+  const connectionEvents = await store.openTable("connection_events", CONNECTION_EVENTS_SCHEMA);
+  const webrtcStats = await store.openTable("webrtc_stats", WEBRTC_STATS_SCHEMA);
+  const timelineMessages = await store.openTable("timeline_messages", TIMELINE_MESSAGES_SCHEMA);
+  const notifyMessages = await store.openTable("notify_messages", NOTIFY_MESSAGES_SCHEMA);
+  const signalingMessages = await store.openTable("signaling_messages", SIGNALING_MESSAGES_SCHEMA);
+  const logMessages = await store.openTable("log_messages", LOG_MESSAGES_SCHEMA);
+  const pushMessages = await store.openTable("push_messages", PUSH_MESSAGES_SCHEMA);
   return {
     sessionEvents,
     connectionEvents,

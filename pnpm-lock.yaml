@@ -218,8 +218,8 @@ importers:
         specifier: 2.11.4
         version: 2.11.4(preact@11.2.0)
       '@shiguredo/ake':
-        specifier: 2026.1.0-canary.6
-        version: 2026.1.0-canary.6
+        specifier: 2026.1.0-canary.8
+        version: 2026.1.0-canary.8
       '@shiguredo/mp4-media-stream':
         specifier: 2024.3.0
         version: 2024.3.0
@@ -759,8 +759,8 @@ packages:
       rollup:
         optional: true
 
-  '@shiguredo/ake@2026.1.0-canary.6':
-    resolution: {integrity: sha512-A+SmzPFnAVJIThbh0KwE4PtKHSV+FebIOUWW18oWmCIuNpieaB6WkrxUw3uZ7zvQbJnS/bX5FYTkeejnn4gh9A==}
+  '@shiguredo/ake@2026.1.0-canary.8':
+    resolution: {integrity: sha512-XMpC0p2M6CTpsfi9ANESlLzrpqBJZtHdFCFDJLtgKmrt76zHk4HUoaroHXiT6PV/hHWrO/nL0JpxniHHPJeYAA==}
     engines: {node: '>=24'}
 
   '@shiguredo/mp4-media-stream@2024.3.0':
@@ -2436,7 +2436,7 @@ snapshots:
       estree-walker: 2.0.2
       picomatch: 4.0.7
 
-  '@shiguredo/ake@2026.1.0-canary.6': {}
+  '@shiguredo/ake@2026.1.0-canary.8': {}
 
   '@shiguredo/mp4-media-stream@2024.3.0': {}
 

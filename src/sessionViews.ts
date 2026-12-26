@@ -222,7 +222,7 @@ function buildRawViewSql(
 ): string {
   const source = registeredNames.map((name) => quoteString(name)).join(", ");
   // スキーマはセグメントごとに決まるため、カラム名で突き合わせて読む
-  // Ake はユーザーのカラムの後ろに `_ake_partition_start_ms` を追加するため、
+  // Ake はユーザーのカラムの後ろに `_ake_partition_start` を追加するため、
   // 宣言したカラムだけを明示して読む
   const columns = Object.keys(definition.schema)
     .map((name) => quoteIdentifier(name))
