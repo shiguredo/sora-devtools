@@ -2,6 +2,7 @@ import { useSignal, useSignalEffect } from "@preact/signals";
 import { useEffect, useRef } from "preact/hooks";
 import type { ConnectionPublisher, ConnectionSubscriber } from "sora-js-sdk";
 
+import { recordSentDataChannelMessage } from "@/app/actions";
 import {
   channelConnections,
   connectionStatus,
@@ -112,9 +113,11 @@ export function SendDataChannelMessagingMessage() {
     try {
       if (canSpecifyReceivers) {
         await soraValue.sendMessageToReceivers(label, message, selectedReceiverConnectionIds.value);
+        recordSentDataChannelMessage(label, message);
         return;
       }
       await soraValue.sendMessage(label, message);
+      recordSentDataChannelMessage(label, message);
     } catch (error) {
       setSoraErrorAlertMessage(`failed to send message: label=${label}, ${getErrorMessage(error)}`);
     }

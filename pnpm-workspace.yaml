@@ -46,11 +46,7 @@ peerDependencyRules:
     - vite
     - vitest
 
-# @duckdb/duckdb-wasm は 1.32.0 に固定する
-# Sessions の解析用途で利用する。バージョンによる挙動変化を避けるため、
-# package.json と overrides の両方で固定している
 overrides:
-  "@duckdb/duckdb-wasm": "1.32.0"
   vite@*: "catalog:"
   vitest@*: "catalog:"
 catalog:

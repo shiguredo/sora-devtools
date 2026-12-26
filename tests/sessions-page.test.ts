@@ -92,7 +92,7 @@ test.describe("sessions page UI", () => {
     await firstRow.waitFor({ timeout: 10_000 });
     await secondRow.waitFor({ timeout: 10_000 });
 
-    // 詳細で集計または時系列が見える
+    // 詳細でセッション情報とログ閲覧 UI が見える
     await secondRow.click();
     await page.getByTestId("session-detail").waitFor({ timeout: 10_000 });
     await expect(page.getByTestId("session-detail")).toHaveAttribute(
@@ -100,14 +100,11 @@ test.describe("sessions page UI", () => {
       String(second.sessionDbId),
     );
     await page.getByTestId("connections-table").waitFor({ timeout: 10_000 });
-    // 集計または時系列に実データが見えること（厳密な数値一致は求めない）
-    await page.getByTestId("stats-aggregates").waitFor({ timeout: 10_000 });
-    await page.getByTestId("stats-timeseries").waitFor({ timeout: 10_000 });
-    const rawPanel = page.getByTestId("stats-raw-panel");
-    const aggregatesText = await page.getByTestId("stats-aggregates").textContent();
-    const hasAggregateValue = aggregatesText !== null && /\d/u.test(aggregatesText);
-    const hasRawPanel = await rawPanel.isVisible().catch(() => false);
-    expect(hasAggregateValue || hasRawPanel).toBe(true);
+    await page.getByTestId("session-messages-panel").waitFor({ timeout: 10_000 });
+    // stats の解析 UI は今回のスコープ外なので表示しない
+    await expect(page.getByTestId("stats-aggregates")).toHaveCount(0);
+    await expect(page.getByTestId("stats-timeseries")).toHaveCount(0);
+    await expect(page.getByTestId("stats-raw-panel")).toHaveCount(0);
   });
 
   test("行削除の確認キャンセルでは消えず、確定でカスケード削除される", async ({ page }) => {

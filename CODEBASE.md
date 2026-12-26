@@ -19,18 +19,14 @@
   - Ake は破壊的変更を継続して行うため、更新時は必ず ake リポジトリの `skills/ake-js/SKILL.md` と `docs/API.md` を読むこと
 - Sessions の永続化に利用する。Iceberg v3 のテーブルとして OPFS に Parquet、IndexedDB にカタログを保存する
 - アプリは追記専用として扱い、行の更新・削除は行わないこと
-- sessions / connections の状態変化はイベント行の追記で表し、読み取り時に DuckDB-Wasm のビューで最新状態を再構築すること
+- sessions / connections の状態変化はイベント行の追記で表し、読み取り時に TypeScript のビューで最新状態を再構築すること
 - セッションの削除は tombstone イベント、全履歴の削除は `Store.destroy()` による OPFS ディレクトリと IndexedDB カタログの削除で行うこと
 - `Store.openTable()` は非同期であるため、登録が解決するまで待ってからテーブルを使うこと
 - `Store.snapshot()` は公開済みのスナップショットだけを返す。未公開の行は読み取りに出てこない
-- データファイルには Ake が `_ake_partition_start` カラムを追加するため、DuckDB のビューでは宣言済みのカラムを明示して読むこと
+- 読み取りは Ake の `store.read()` / `store.readStream()` で行い、イベント行から最新状態を再構築すること
+- 選択したセッションは一時ストアへ書き直し、Iceberg の metadata / manifest / Parquet を無圧縮 tar にまとめてダウンロードできるようにすること
 - SharedWorker と Wasm を含むため、Sessions 無効ビルドでは動的 import ごとデッドコード除去されるようにすること
 - 追記専用のため stats / メッセージの物理削除は行わない。容量が問題になった場合は圧縮・期間制限を別途検討すること
-
-### `@duckdb/duckdb-wasm`
-
-- Sessions の解析（Ake が保存した Parquet ファイルのクエリ）にのみ利用すること
-- OPFS 上のデータベースは開かないこと
 
 ## デバッグについて
 

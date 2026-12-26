@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 import { requireSoraConnectionEnv } from "./helpers/env.ts";
+import { listSessionTableRows } from "./helpers/sessionDatabase.ts";
 import { DevtoolsPage } from "./pages/DevtoolsPage.ts";
 
 // DataChannel メッセージングで宛先を指定して送れることを確認する e2e
@@ -106,6 +107,39 @@ test.describe("messaging receiver connection id list", () => {
 
       // 宛先にだけ届くこと
       await expect(receiverPage.getByText("hello receiver")).toBeVisible({ timeout: 10_000 });
+      // 受信した DataChannel メッセージがセッションへ保存される
+      await expect
+        .poll(
+          async () => {
+            const rows = await listSessionTableRows(receiverPage, "data_channel_messages");
+            return rows.length;
+          },
+          {
+            timeout: 10_000,
+          },
+        )
+        .toBeGreaterThan(0);
+      const dataChannelMessageRows = await listSessionTableRows(
+        receiverPage,
+        "data_channel_messages",
+      );
+      expect(
+        dataChannelMessageRows.some(
+          (row) => row.label === MESSAGING_LABEL && row.direction === "received",
+        ),
+      ).toBe(true);
+      // 送信側のメッセージも保存される
+      await expect
+        .poll(
+          async () => {
+            const rows = await listSessionTableRows(senderPage, "data_channel_messages");
+            return rows.some((row) => row.label === MESSAGING_LABEL && row.direction === "sent");
+          },
+          {
+            timeout: 10_000,
+          },
+        )
+        .toBe(true);
       // 宛先に指定していない接続には届かないこと
       await expect(otherPage.getByText("hello receiver")).toHaveCount(0, { timeout: 5000 });
     } finally {

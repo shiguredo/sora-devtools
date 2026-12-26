@@ -2,15 +2,15 @@
 //
 // Ake は OPFS に Parquet、IndexedDB に Iceberg のカタログを保存する。
 // アプリは追記専用として扱い、行の更新・削除は行わない。
-// sessions / connections の状態変化はイベント行の追記で表し、読み取り時に DuckDB の
-// ビューで最新状態を再構築する。削除は tombstone イベント、全履歴の削除は
+// sessions / connections の状態変化はイベント行の追記で表し、読み取り時に
+// TypeScript のビューで最新状態を再構築する。削除は tombstone イベント、全履歴の削除は
 // Store.destroy() による OPFS ディレクトリと IndexedDB カタログの削除で行う。
 
 import { Store } from "@shiguredo/ake";
 import type { DroppedRows, Schema, Table } from "@shiguredo/ake";
 
 // OPFS 上に作るストアディレクトリの名前
-const SESSION_DIRECTORY = "sora-devtools-sessions";
+export const SESSION_DIRECTORY = "sora-devtools-sessions";
 
 // アプリ本体と E2E 用クライアントで共有するストア設定
 // 同じディレクトリを開く場合、Ake はリテンションなどの設定が一致していることを要求する
@@ -161,16 +161,53 @@ export const PUSH_MESSAGES_SCHEMA = {
   payload_json: "string",
 } as const satisfies Schema;
 
+// DataChannel メッセージの行
+export const DATA_CHANNEL_MESSAGES_SCHEMA = {
+  id: "int64",
+  session_db_id: "int64",
+  connection_id: "string?",
+  timestamp_ms: "float64",
+  label: "string",
+  direction: "string",
+  data: "binary?",
+} as const satisfies Schema;
+
+// RPC の結果の行
+export const RPC_OBJECTS_SCHEMA = {
+  id: "int64",
+  session_db_id: "int64",
+  connection_id: "string?",
+  timestamp_ms: "float64",
+  method: "string",
+  payload_json: "string",
+} as const satisfies Schema;
+
+// Codec タブに表示する capability の行
+export const CODEC_CAPABILITIES_SCHEMA = {
+  id: "int64",
+  session_db_id: "int64",
+  timestamp_ms: "float64",
+  title: "string",
+  payload_json: "string",
+} as const satisfies Schema;
+
+// アプリが扱う生テーブルの名前。tar の書き出しでもこの順に処理する
+export const SESSION_TABLE_NAMES = [
+  "session_events",
+  "connection_events",
+  "webrtc_stats",
+  "timeline_messages",
+  "notify_messages",
+  "signaling_messages",
+  "log_messages",
+  "push_messages",
+  "data_channel_messages",
+  "rpc_objects",
+  "codec_capabilities",
+] as const;
+
 // アプリが扱う生テーブルの名前
-export type SessionTableName =
-  | "session_events"
-  | "connection_events"
-  | "webrtc_stats"
-  | "timeline_messages"
-  | "notify_messages"
-  | "signaling_messages"
-  | "log_messages"
-  | "push_messages";
+export type SessionTableName = (typeof SESSION_TABLE_NAMES)[number];
 
 // Ake の Store から取得するテーブルの束
 export interface SessionTables {
@@ -182,6 +219,9 @@ export interface SessionTables {
   readonly signalingMessages: Table<typeof SIGNALING_MESSAGES_SCHEMA>;
   readonly logMessages: Table<typeof LOG_MESSAGES_SCHEMA>;
   readonly pushMessages: Table<typeof PUSH_MESSAGES_SCHEMA>;
+  readonly dataChannelMessages: Table<typeof DATA_CHANNEL_MESSAGES_SCHEMA>;
+  readonly rpcObjects: Table<typeof RPC_OBJECTS_SCHEMA>;
+  readonly codecCapabilities: Table<typeof CODEC_CAPABILITIES_SCHEMA>;
 }
 
 // アプリ本体のストア。未初期化時は null
@@ -365,6 +405,12 @@ async function registerSessionTables(store: Store): Promise<SessionTables> {
   const signalingMessages = await store.openTable("signaling_messages", SIGNALING_MESSAGES_SCHEMA);
   const logMessages = await store.openTable("log_messages", LOG_MESSAGES_SCHEMA);
   const pushMessages = await store.openTable("push_messages", PUSH_MESSAGES_SCHEMA);
+  const dataChannelMessages = await store.openTable(
+    "data_channel_messages",
+    DATA_CHANNEL_MESSAGES_SCHEMA,
+  );
+  const rpcObjects = await store.openTable("rpc_objects", RPC_OBJECTS_SCHEMA);
+  const codecCapabilities = await store.openTable("codec_capabilities", CODEC_CAPABILITIES_SCHEMA);
   return {
     sessionEvents,
     connectionEvents,
@@ -374,13 +420,10 @@ async function registerSessionTables(store: Store): Promise<SessionTables> {
     signalingMessages,
     logMessages,
     pushMessages,
+    dataChannelMessages,
+    rpcObjects,
+    codecCapabilities,
   };
-}
-
-// E2E 用に、アプリ本体とは別のクライアントとして同じストアを開く
-// アプリ側のストアが開いていれば、Ake のエンジンを共有する
-export async function openTemporarySessionStore(): Promise<Store> {
-  return Store.open(SESSION_STORE_OPTIONS);
 }
 
 // 未確定の行をコミットする

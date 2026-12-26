@@ -118,6 +118,15 @@ export class DevtoolsPage {
     });
   }
 
+  // 切断後に接続 ID の表示が消えるまで待機する
+  // 同じページで再接続すると、古い接続 ID を新しい接続のものと誤認しないようにするため
+  async waitForConnectionCleared(timeoutMs = 5000): Promise<void> {
+    await this.page.waitForSelector(DevtoolsPage.CONNECTION_ID_SELECTOR, {
+      state: "detached",
+      timeout: timeoutMs,
+    });
+  }
+
   // 接続 ID 文字列を取得する。`waitForConnection` 直後に呼ぶ前提
   // 戻り値型は既存テストの `page.textContent` をそのまま踏襲する
   async getConnectionId(): Promise<string | null> {

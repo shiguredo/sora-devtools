@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 // noise-suppression 関連のリクエスト URL かどうかを判定する
-// DuckDB-Wasm など他用途の .wasm は除外し、パッケージ名で判定する
+// 他用途の .wasm は除外し、パッケージ名で判定する
 function isNoiseSuppressionRequestUrl(url: string): boolean {
   return /noise-suppression|rnnoise/iu.test(url);
 }

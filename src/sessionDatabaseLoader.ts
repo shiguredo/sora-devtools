@@ -5,18 +5,21 @@
 // 直接使う。クロスモジュールの定数経由だとバンドラのデッドコード除去が効かず、
 // 動的 import の対象が chunk として出力されてしまうため。
 // ここの import("@/sessionDatabase") がデッドコードになれば、
-// Ake / DuckDB-Wasm / Apache Arrow / uPlot の chunk は無効ビルドに含まれない。
+// Ake の chunk は無効ビルドに含まれない。
 //
 // 動的 import が失敗した場合（デプロイ後のキャッシュ切れによる旧 chunk の 404 等）は
 // 各 API が no-op にフォールバックする。永続化が失敗しても接続自体は継続する、
 // という従来の createSessionDatabase の契約を維持するため。
 
 import type * as sessionDatabaseModule from "@/sessionDatabase";
+import type { CodecCapabilityEntry } from "@/codecCapabilities";
 import type {
+  DataChannelMessage,
   Json,
   LogMessage,
   NotifyMessage,
   PushMessage,
+  RpcObject,
   SignalingMessage,
   TimelineMessage,
 } from "@/types";
@@ -234,6 +237,50 @@ export async function insertPushMessage(
     return;
   }
   await sessionDatabase.insertPushMessage(sessionDbId, connectionId, message);
+}
+
+export async function insertDataChannelMessage(
+  sessionDbId: number,
+  connectionId: string | null,
+  message: DataChannelMessage,
+): Promise<void> {
+  if (!__SESSIONS_ENABLED__) {
+    return;
+  }
+  const sessionDatabase = await loadSessionDatabase();
+  if (sessionDatabase === null) {
+    return;
+  }
+  await sessionDatabase.insertDataChannelMessage(sessionDbId, connectionId, message);
+}
+
+export async function insertRpcObject(
+  sessionDbId: number,
+  connectionId: string | null,
+  rpcObject: RpcObject,
+): Promise<void> {
+  if (!__SESSIONS_ENABLED__) {
+    return;
+  }
+  const sessionDatabase = await loadSessionDatabase();
+  if (sessionDatabase === null) {
+    return;
+  }
+  await sessionDatabase.insertRpcObject(sessionDbId, connectionId, rpcObject);
+}
+
+export async function insertCodecCapabilities(
+  sessionDbId: number,
+  entries: readonly CodecCapabilityEntry[],
+): Promise<void> {
+  if (!__SESSIONS_ENABLED__) {
+    return;
+  }
+  const sessionDatabase = await loadSessionDatabase();
+  if (sessionDatabase === null) {
+    return;
+  }
+  await sessionDatabase.insertCodecCapabilities(sessionDbId, entries);
 }
 
 // 同期 API。モジュール未ロード時は no-op とする

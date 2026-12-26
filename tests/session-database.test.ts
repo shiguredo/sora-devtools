@@ -142,6 +142,7 @@ test.describe("session database persistence", () => {
     await page.waitForTimeout(500);
     await devtools.disconnect();
     await waitForEndedAt(page, { connectionId: firstConnectionId });
+    await devtools.waitForConnectionCleared();
 
     await devtools.connect();
     await devtools.waitForConnection();

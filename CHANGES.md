@@ -17,20 +17,17 @@
   - @voluntas
 - [ADD] timeline / notify / signaling / log / push を Ake で永続化し /sessions 詳細で確認できるようにする
   - @voluntas
+- [ADD] DataChannel の送受信メッセージ・RPC の結果・Codec capability もセッションへ永続化する
+  - @voluntas
 - [ADD] /sessions にセッション行の削除と履歴削除（OPFS 再作成）を追加する
   - @voluntas
 - [ADD] /sessions ページに過去セッション一覧・詳細・フィルタ UI を実装する
   - @voluntas
-- [ADD] uPlot を導入して Sessions の時系列チャートを 1 秒単位で描画する
-  - @voluntas
-- [ADD] Sessions の生データを stats_type 別にグラフ表示できるようにする
-  - @voluntas
-- [UPDATE] Sessions の生データ表示をストリーム選択 + 差分メトリクスに試行変更する
-  - @voluntas
-- [ADD] WebRTC stats を Ake で永続化する
+- [ADD] /sessions 詳細からセッションの Iceberg テーブルを無圧縮 tar でダウンロードできるようにする
   - @voluntas
 - [ADD] Ake でセッション・接続メタデータを永続化する
-  - DuckDB-Wasm は Ake が保存した Parquet の解析にのみ使う
+  - @voluntas
+- [ADD] WebRTC stats を Ake で永続化する
   - @voluntas
 - [ADD] preact-iso を導入して /sessions ページへのルーティング基盤を追加する
   - @voluntas

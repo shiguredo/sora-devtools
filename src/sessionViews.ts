@@ -1,257 +1,240 @@
-// Ake の Parquet セグメントを DuckDB-Wasm で読むためのビュー定義
+// Ake に追記したイベント行から Sessions の表示用ビューを組み立てる純粋関数
 //
-// Ake は追記専用のため、sessions / connections はイベント行から最新状態を再構築する。
-// webrtc_stats とメッセージは追記専用の行をそのままビューにするが、削除済みセッションに
-// 属する行は sessions ビューとの結合で除外する。
+// sessions / connections は追記専用のイベント行を version 順に読み、カラムごとに
+// 最新の非 NULL 値を採用して最新状態を再構築する。削除済みのセッションは除外する。
+// 追記専用テーブルの行は、削除済みセッションに属する行を読み取り側で除外する。
 
-import type { Schema } from "@shiguredo/ake";
-
-import {
-  CONNECTION_EVENTS_SCHEMA,
-  LOG_MESSAGES_SCHEMA,
-  NOTIFY_MESSAGES_SCHEMA,
-  PUSH_MESSAGES_SCHEMA,
-  SESSION_EVENTS_SCHEMA,
-  SIGNALING_MESSAGES_SCHEMA,
-  TIMELINE_MESSAGES_SCHEMA,
-  WEBRTC_STATS_SCHEMA,
-} from "@/sessionStorage";
-import type { SessionTableName } from "@/sessionStorage";
-
-// Ake のテーブル 1 つ分の定義
-interface RawTableDefinition {
-  readonly table: SessionTableName;
-  // DuckDB 上で Parquet をそのまま読むビューの名前
-  readonly rawView: string;
-  readonly schema: Schema;
+// sessions テーブルのイベント行から組み立てる 1 セッション分の状態
+export interface SessionViewRow {
+  readonly id: number;
+  readonly session_id: string | null;
+  readonly channel_id: string | null;
+  readonly role: string | null;
+  readonly connection_id: string | null;
+  readonly started_at_ms: number | null;
+  readonly ended_at_ms: number | null;
 }
 
-// DuckDB 上に作る生ビューの定義。作成順は依存関係を持たない順にしている
-const RAW_TABLE_DEFINITIONS: readonly RawTableDefinition[] = [
-  {
-    table: "session_events",
-    rawView: "session_events",
-    schema: SESSION_EVENTS_SCHEMA,
-  },
-  {
-    table: "connection_events",
-    rawView: "connection_events",
-    schema: CONNECTION_EVENTS_SCHEMA,
-  },
-  {
-    table: "webrtc_stats",
-    rawView: "webrtc_stats_raw",
-    schema: WEBRTC_STATS_SCHEMA,
-  },
-  {
-    table: "timeline_messages",
-    rawView: "timeline_messages_raw",
-    schema: TIMELINE_MESSAGES_SCHEMA,
-  },
-  {
-    table: "notify_messages",
-    rawView: "notify_messages_raw",
-    schema: NOTIFY_MESSAGES_SCHEMA,
-  },
-  {
-    table: "signaling_messages",
-    rawView: "signaling_messages_raw",
-    schema: SIGNALING_MESSAGES_SCHEMA,
-  },
-  {
-    table: "log_messages",
-    rawView: "log_messages_raw",
-    schema: LOG_MESSAGES_SCHEMA,
-  },
-  {
-    table: "push_messages",
-    rawView: "push_messages_raw",
-    schema: PUSH_MESSAGES_SCHEMA,
-  },
-];
-
-// sessions ビュー。イベント行から最新の状態を再構築し、削除済みを除外する
-const SESSIONS_VIEW_SQL = `
-CREATE OR REPLACE VIEW sessions AS
-WITH aggregated AS (
-  SELECT
-    session_db_id AS id,
-    arg_max(channel_id, version) FILTER (WHERE channel_id IS NOT NULL) AS channel_id,
-    arg_max(role, version) FILTER (WHERE role IS NOT NULL) AS role,
-    arg_max(session_id, version) FILTER (WHERE session_id IS NOT NULL) AS session_id,
-    arg_max(connection_id, version) FILTER (WHERE connection_id IS NOT NULL) AS connection_id,
-    arg_max(metadata_json, version) FILTER (WHERE metadata_json IS NOT NULL) AS metadata_json,
-    min(started_at_ms) FILTER (WHERE started_at_ms IS NOT NULL) AS started_at_ms,
-    max(ended_at_ms) FILTER (WHERE ended_at_ms IS NOT NULL) AS ended_at_ms,
-    max(CASE WHEN deleted THEN 1 ELSE 0 END) AS deleted
-  FROM session_events
-  GROUP BY session_db_id
-)
-SELECT
-  id,
-  session_id,
-  channel_id,
-  role,
-  connection_id,
-  CAST(epoch_ms(CAST(started_at_ms AS BIGINT)) AS VARCHAR) AS started_at,
-  CAST(epoch_ms(CAST(ended_at_ms AS BIGINT)) AS VARCHAR) AS ended_at,
-  started_at_ms,
-  ended_at_ms,
-  metadata_json,
-  deleted
-FROM aggregated
-WHERE deleted = 0
-`;
-
-// connections ビュー。イベント行から最新の状態を再構築し、削除済みセッションを除外する
-const CONNECTIONS_VIEW_SQL = `
-CREATE OR REPLACE VIEW connections AS
-WITH aggregated AS (
-  SELECT
-    connection_db_id AS id,
-    arg_max(session_db_id, version) AS session_db_id,
-    arg_max(session_id, version) FILTER (WHERE session_id IS NOT NULL) AS session_id,
-    arg_max(connection_id, version) FILTER (WHERE connection_id IS NOT NULL) AS connection_id,
-    arg_max(sora_client_id, version) FILTER (WHERE sora_client_id IS NOT NULL) AS sora_client_id,
-    arg_max(channel_id, version) FILTER (WHERE channel_id IS NOT NULL) AS channel_id,
-    arg_max(signaling_url, version) FILTER (WHERE signaling_url IS NOT NULL) AS signaling_url,
-    min(started_at_ms) FILTER (WHERE started_at_ms IS NOT NULL) AS started_at_ms,
-    max(ended_at_ms) FILTER (WHERE ended_at_ms IS NOT NULL) AS ended_at_ms
-  FROM connection_events
-  GROUP BY connection_db_id
-)
-SELECT
-  id,
-  session_db_id,
-  session_id,
-  connection_id,
-  sora_client_id,
-  channel_id,
-  signaling_url,
-  CAST(epoch_ms(CAST(started_at_ms AS BIGINT)) AS VARCHAR) AS started_at,
-  CAST(epoch_ms(CAST(ended_at_ms AS BIGINT)) AS VARCHAR) AS ended_at,
-  started_at_ms,
-  ended_at_ms
-FROM aggregated
-WHERE session_db_id IN (SELECT id FROM sessions)
-`;
-
-// 追記専用テーブルの最終ビュー。削除済みセッションの行を除外する
-const FILTERED_VIEW_SQL: readonly string[] = [
-  `
-CREATE OR REPLACE VIEW webrtc_stats AS
-SELECT * FROM webrtc_stats_raw
-WHERE session_db_id IN (SELECT id FROM sessions)
-`,
-  `
-CREATE OR REPLACE VIEW timeline_messages AS
-SELECT * FROM timeline_messages_raw
-WHERE session_db_id IN (SELECT id FROM sessions)
-`,
-  `
-CREATE OR REPLACE VIEW notify_messages AS
-SELECT * FROM notify_messages_raw
-WHERE session_db_id IN (SELECT id FROM sessions)
-`,
-  `
-CREATE OR REPLACE VIEW signaling_messages AS
-SELECT * FROM signaling_messages_raw
-WHERE session_db_id IN (SELECT id FROM sessions)
-`,
-  `
-CREATE OR REPLACE VIEW log_messages AS
-SELECT * FROM log_messages_raw
-WHERE session_db_id IN (SELECT id FROM sessions)
-`,
-  `
-CREATE OR REPLACE VIEW push_messages AS
-SELECT * FROM push_messages_raw
-WHERE session_db_id IN (SELECT id FROM sessions)
-`,
-];
-
-// Ake のカラム型を DuckDB の型名にする
-function duckdbTypeOf(type: string): string {
-  const base = type.endsWith("?") ? type.slice(0, -1) : type;
-  if (base === "boolean") {
-    return "BOOLEAN";
-  }
-  if (base === "int32") {
-    return "INTEGER";
-  }
-  if (base === "int64") {
-    return "BIGINT";
-  }
-  if (base === "float32") {
-    return "REAL";
-  }
-  if (base === "float64") {
-    return "DOUBLE";
-  }
-  if (base === "binary") {
-    return "BLOB";
-  }
-  if (base === "string") {
-    return "VARCHAR";
-  }
-  throw new Error(`Unsupported Ake column type: ${type}`);
+// connections テーブルのイベント行から組み立てる 1 接続分の状態
+export interface ConnectionViewRow {
+  readonly id: number;
+  readonly session_db_id: number;
+  readonly session_id: string | null;
+  readonly connection_id: string | null;
+  readonly sora_client_id: string | null;
+  readonly channel_id: string | null;
+  readonly signaling_url: string | null;
+  readonly started_at_ms: number | null;
+  readonly ended_at_ms: number | null;
 }
 
-// SQL の識別子を引用する
-function quoteIdentifier(identifier: string): string {
-  return `"${identifier.replaceAll('"', '""')}"`;
+// session_events の行のうち、ビューの組み立てに使うカラム
+export interface SessionEventRow {
+  readonly session_db_id: bigint;
+  readonly version: bigint;
+  readonly deleted: boolean;
+  readonly channel_id: string | null;
+  readonly role: string | null;
+  readonly session_id: string | null;
+  readonly connection_id: string | null;
+  readonly started_at_ms: number | null;
+  readonly ended_at_ms: number | null;
 }
 
-// SQL の文字列リテラルを作る
-function quoteString(value: string): string {
-  return `'${value.replaceAll("'", "''")}'`;
+// connection_events の行のうち、ビューの組み立てに使うカラム
+export interface ConnectionEventRow {
+  readonly connection_db_id: bigint;
+  readonly session_db_id: bigint;
+  readonly version: bigint;
+  readonly session_id: string | null;
+  readonly connection_id: string | null;
+  readonly sora_client_id: string | null;
+  readonly channel_id: string | null;
+  readonly signaling_url: string | null;
+  readonly started_at_ms: number | null;
+  readonly ended_at_ms: number | null;
 }
 
-// セグメントがないテーブルの空ビューを作る
-function buildEmptyRawViewSql(definition: RawTableDefinition): string {
-  const columns = Object.entries(definition.schema)
-    .map(([name, type]) => `CAST(NULL AS ${duckdbTypeOf(type)}) AS ${quoteIdentifier(name)}`)
-    .join(", ");
-  return `CREATE OR REPLACE VIEW ${quoteIdentifier(definition.rawView)} AS SELECT ${columns} WHERE false`;
+// version の昇順で比較する
+function compareByVersion(left: { version: bigint }, right: { version: bigint }): number {
+  if (left.version < right.version) {
+    return -1;
+  }
+  if (left.version > right.version) {
+    return 1;
+  }
+  return 0;
 }
 
-// セグメントがあるテーブルの生ビューを作る
-function buildRawViewSql(
-  definition: RawTableDefinition,
-  registeredNames: readonly string[],
-): string {
-  const source = registeredNames.map((name) => quoteString(name)).join(", ");
-  // スキーマはセグメントごとに決まるため、カラム名で突き合わせて読む
-  // Ake はユーザーのカラムの後ろに `_ake_partition_start` を追加するため、
-  // 宣言したカラムだけを明示して読む
-  const columns = Object.keys(definition.schema)
-    .map((name) => quoteIdentifier(name))
-    .join(", ");
-  return `CREATE OR REPLACE VIEW ${quoteIdentifier(definition.rawView)} AS SELECT ${columns} FROM read_parquet([${source}], union_by_name = true)`;
+// セッションの組み立て途中の状態
+interface SessionAccumulator {
+  readonly id: bigint;
+  session_id: string | null;
+  channel_id: string | null;
+  role: string | null;
+  connection_id: string | null;
+  started_at_ms: number | null;
+  ended_at_ms: number | null;
+  deleted: boolean;
 }
 
-// 生テーブルごとの、DuckDB に登録済みの Parquet ファイル名
-export type SessionTableFiles = Partial<Record<SessionTableName, readonly string[]>>;
+// 接続の組み立て途中の状態
+interface ConnectionAccumulator {
+  readonly id: bigint;
+  session_db_id: bigint;
+  session_id: string | null;
+  connection_id: string | null;
+  sora_client_id: string | null;
+  channel_id: string | null;
+  signaling_url: string | null;
+  started_at_ms: number | null;
+  ended_at_ms: number | null;
+}
 
-// Ake の Parquet ファイルから DuckDB のビューを作る SQL を組み立てる
-//
-// 生ビューをすべて作ってから、sessions / connections と削除済みセッションを除外する
-// 追記専用テーブルのビューを作る。
-export function buildSessionViewsSql(files: SessionTableFiles): string[] {
-  const statements: string[] = [];
-  for (const definition of RAW_TABLE_DEFINITIONS) {
-    const registeredNames = files[definition.table] ?? [];
-    if (registeredNames.length === 0) {
-      statements.push(buildEmptyRawViewSql(definition));
-    } else {
-      statements.push(buildRawViewSql(definition, registeredNames));
+// 2 つの時刻の最小値を求める。片方が null なら他方、両方 null なら null
+function minTimestamp(left: number | null, right: number | null): number | null {
+  if (right === null) {
+    return left;
+  }
+  if (left === null) {
+    return right;
+  }
+  return Math.min(left, right);
+}
+
+// 2 つの時刻の最大値を求める。片方が null なら他方、両方 null なら null
+function maxTimestamp(left: number | null, right: number | null): number | null {
+  if (right === null) {
+    return left;
+  }
+  if (left === null) {
+    return right;
+  }
+  return Math.max(left, right);
+}
+
+/**
+ * session_events の行から、削除済みを除いた sessions ビューを組み立てる
+ *
+ * カラムごとに version が最大の非 NULL 値を採用する。started_at_ms は最小値、
+ * ended_at_ms は最大値、deleted は一度でも true なら削除済みとする。
+ */
+export function buildSessionsView(rows: readonly SessionEventRow[]): SessionViewRow[] {
+  const sorted = [...rows].toSorted(compareByVersion);
+  const accumulators = new Map<bigint, SessionAccumulator>();
+  for (const row of sorted) {
+    let state = accumulators.get(row.session_db_id);
+    if (state === undefined) {
+      state = {
+        id: row.session_db_id,
+        session_id: null,
+        channel_id: null,
+        role: null,
+        connection_id: null,
+        started_at_ms: null,
+        ended_at_ms: null,
+        deleted: false,
+      };
+      accumulators.set(row.session_db_id, state);
     }
+    if (row.session_id !== null) {
+      state.session_id = row.session_id;
+    }
+    if (row.channel_id !== null) {
+      state.channel_id = row.channel_id;
+    }
+    if (row.role !== null) {
+      state.role = row.role;
+    }
+    if (row.connection_id !== null) {
+      state.connection_id = row.connection_id;
+    }
+    state.started_at_ms = minTimestamp(state.started_at_ms, row.started_at_ms);
+    state.ended_at_ms = maxTimestamp(state.ended_at_ms, row.ended_at_ms);
+    state.deleted ||= row.deleted;
   }
-  statements.push(SESSIONS_VIEW_SQL, CONNECTIONS_VIEW_SQL, ...FILTERED_VIEW_SQL);
-  return statements;
+  const result: SessionViewRow[] = [];
+  for (const state of accumulators.values()) {
+    if (state.deleted) {
+      continue;
+    }
+    result.push({
+      id: Number(state.id),
+      session_id: state.session_id,
+      channel_id: state.channel_id,
+      role: state.role,
+      connection_id: state.connection_id,
+      started_at_ms: state.started_at_ms,
+      ended_at_ms: state.ended_at_ms,
+    });
+  }
+  return result;
 }
 
-// Ake のテーブル名かどうかを判定する
-export function isSessionTableName(name: string): name is SessionTableName {
-  return RAW_TABLE_DEFINITIONS.some((definition) => definition.table === name);
+/**
+ * connection_events の行から connections ビューを組み立てる
+ *
+ * カラムごとに version が最大の非 NULL 値を採用する。削除済みセッションに属する
+ * 接続は除外する。sessionIds には sessions ビューに残っているセッションの id を渡す。
+ */
+export function buildConnectionsView(
+  rows: readonly ConnectionEventRow[],
+  sessionIds: ReadonlySet<number>,
+): ConnectionViewRow[] {
+  const sorted = [...rows].toSorted(compareByVersion);
+  const accumulators = new Map<bigint, ConnectionAccumulator>();
+  for (const row of sorted) {
+    let state = accumulators.get(row.connection_db_id);
+    if (state === undefined) {
+      state = {
+        id: row.connection_db_id,
+        session_db_id: row.session_db_id,
+        session_id: null,
+        connection_id: null,
+        sora_client_id: null,
+        channel_id: null,
+        signaling_url: null,
+        started_at_ms: null,
+        ended_at_ms: null,
+      };
+      accumulators.set(row.connection_db_id, state);
+    }
+    state.session_db_id = row.session_db_id;
+    if (row.session_id !== null) {
+      state.session_id = row.session_id;
+    }
+    if (row.connection_id !== null) {
+      state.connection_id = row.connection_id;
+    }
+    if (row.sora_client_id !== null) {
+      state.sora_client_id = row.sora_client_id;
+    }
+    if (row.channel_id !== null) {
+      state.channel_id = row.channel_id;
+    }
+    if (row.signaling_url !== null) {
+      state.signaling_url = row.signaling_url;
+    }
+    state.started_at_ms = minTimestamp(state.started_at_ms, row.started_at_ms);
+    state.ended_at_ms = maxTimestamp(state.ended_at_ms, row.ended_at_ms);
+  }
+  const result: ConnectionViewRow[] = [];
+  for (const state of accumulators.values()) {
+    const sessionDbId = Number(state.session_db_id);
+    if (!sessionIds.has(sessionDbId)) {
+      continue;
+    }
+    result.push({
+      id: Number(state.id),
+      session_db_id: sessionDbId,
+      session_id: state.session_id,
+      connection_id: state.connection_id,
+      sora_client_id: state.sora_client_id,
+      channel_id: state.channel_id,
+      signaling_url: state.signaling_url,
+      started_at_ms: state.started_at_ms,
+      ended_at_ms: state.ended_at_ms,
+    });
+  }
+  return result;
 }
